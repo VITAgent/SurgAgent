@@ -1,0 +1,5 @@
+name: V2
+description: Surgical-specialized proposal slot (placeholder model ID for now).
+use_visual_models: true
+perception_backend: sam2_proposal
+perception_model_id: facebook/sam2-hiera-base-plus

@@ -1,0 +1,5 @@
+name: V1
+description: Canonical SAM2 automatic mask proposal backend (HuggingFace pipeline, facebook/sam2-hiera-base-plus). Replaces the retired SAM v1 and SurgiSAM2 variants — single supported perception backend.
+use_visual_models: true
+perception_backend: sam2_proposal
+perception_model_id: facebook/sam2-hiera-base-plus

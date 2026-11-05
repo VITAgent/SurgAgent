@@ -1,0 +1,66 @@
+# Reranker registry for the #105 cross-encoder reranking stage.
+#
+# Each entry defines one selectable cross-encoder reranker. Loader:
+#   from surgagent.knowledge_base.rerank import load_reranker_registry
+#   spec = load_reranker_registry()["bge-reranker-v2-m3"]
+#
+# Cross-encoders score (query, document) pairs jointly — strictly more
+# informative than cosine over independently produced bi-encoder
+# embeddings, at the cost of running one forward per candidate. This
+# config is consumed by:
+#
+#   * surgagent.knowledge_base.rerank.create_reranker(spec, ...)
+#   * scripts/embed_server.py (/rerank endpoint, server-side caching)
+#   * surgagent.knowledge_base.qdrant_kb.QdrantKnowledgeBase
+#       (config["rerank_model_key"], optional)
+#
+# Backends:
+#   hf-cross-encoder        transformers AutoModelForSequenceClassification
+#                           with CrossEncoder-style scoring (sigmoid-ed
+#                           single logit). Used for bge / ms-marco models.
+#   jina-reranker-v2        jinaai/jina-reranker-v2-base-multilingual via
+#                           AutoModel(trust_remote_code=True), exposes
+#                           ``compute_score(pairs)``.
+#
+# Fields per entry:
+#   backend          see list above
+#   model            HF id of the cross-encoder
+#   max_length       tokeniser truncation length
+#   normalize        if true, sigmoid the raw logits (bge / ms-marco-minilm)
+#   trust_remote_code  required for jinaai/jina-reranker-v2
+#   license          recorded in meta.json for paper writeup
+#   notes            free-form, human-only
+
+bge-reranker-v2-m3:
+  backend: hf-cross-encoder
+  model: BAAI/bge-reranker-v2-m3
+  max_length: 1024
+  normalize: true
+  license: Apache-2.0
+  notes: >-
+    BAAI multilingual cross-encoder (568M params). Strong general-domain
+    accuracy, lightweight relative to v2-gemma. Default choice for the
+    #105 reranking stage — Apache-2.0 license is paper-safe and the
+    multilingual capability matches jina-v4's coverage.
+
+jina-reranker-v2:
+  backend: jina-reranker-v2
+  model: jinaai/jina-reranker-v2-base-multilingual
+  max_length: 1024
+  normalize: false
+  trust_remote_code: true
+  license: CC-BY-NC-4.0
+  notes: >-
+    Jina cross-encoder paired with the jina-embeddings-v4 family. Output
+    of ``compute_score`` is already in a usable score range. CC-BY-NC
+    license restricts commercial use; fine for research/eval.
+
+ms-marco-minilm:
+  backend: hf-cross-encoder
+  model: cross-encoder/ms-marco-MiniLM-L-12-v2
+  max_length: 512
+  normalize: true
+  license: Apache-2.0
+  notes: >-
+    Cheap MS MARCO baseline (~33M params). Used as the speed/baseline
+    leg of the #105 ablation. English-only.

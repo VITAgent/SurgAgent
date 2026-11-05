@@ -1,0 +1,12 @@
+provider: vllm
+model: google/medgemma-27b-it
+api_key: EMPTY
+contract: vllm_guided
+guided_decoding_backend: xgrammar
+vision: true
+max_frames: 16
+temperature: 0.0
+max_tokens: 2048
+n_retries: 1
+api_mode: chat
+reasoning_mode: off

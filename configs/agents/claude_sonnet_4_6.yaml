@@ -1,0 +1,9 @@
+provider: claude
+model: claude-sonnet-4-6
+contract: anthropic_structured
+vision: true
+max_frames: 16
+temperature: 0.0
+max_tokens: 2048
+n_retries: 1
+prompt_caching: true

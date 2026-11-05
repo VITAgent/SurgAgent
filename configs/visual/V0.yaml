@@ -1,0 +1,5 @@
+name: V0
+description: Raw frame only. Model-backed perceive() is disabled.
+use_visual_models: false
+perception_backend: none
+perception_model_id: ""

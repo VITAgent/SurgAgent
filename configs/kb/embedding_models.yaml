@@ -1,0 +1,156 @@
+# Embedding-model registry for the KB ablation study (#83).
+#
+# Each entry defines one selectable text-embedding model. Loader:
+#   from surgagent.knowledge_base.ingest.embed_registry import load_registry
+#   spec = load_registry()["bge-large-en-v1.5"]
+#
+# Document-side (ingest.embed) and query-side (qdrant_kb._DenseEncoder) both
+# consult this file, so switching models does not require code changes.
+#
+# Backends:
+#   hf-cls               transformers AutoModel, CLS-token pooling
+#   hf-mean              transformers AutoModel, mean pooling over attention mask
+#   sentence-transformers  SentenceTransformer wrapper (handles pooling itself)
+#   openai               OpenAI embeddings API
+#   jina-v3 / jina-v4    Jina AI models via trust_remote_code
+#
+# Fields per entry (asymmetric fields may be omitted when doc == query):
+#   backend        see list above
+#   doc_model      HF id / API name used for passages
+#   query_model    HF id / API name used for queries (omit if symmetric)
+#   dim            output dimension written to Qdrant
+#   max_length     tokeniser truncation length (for HF backends)
+#   doc_prefix     prepended to every passage before encoding (BGE/E5/nomic)
+#   query_prefix   prepended to every query before encoding
+#   normalize      L2-normalise vectors before storage (default: true)
+#   trust_remote_code  required for nomic / jina
+#   license        recorded in meta.json for paper writeup
+#   notes          free-form, human-only
+
+medcpt:
+  backend: hf-cls
+  doc_model: ncbi/MedCPT-Article-Encoder
+  query_model: ncbi/MedCPT-Query-Encoder
+  dim: 768
+  max_length: 512
+  normalize: true
+  license: Apache-2.0
+  notes: >-
+    Domain-adapted biomedical dual-encoder (NLM/NCBI, 2023). Asymmetric:
+    separate Article/Query checkpoints. CLS-token pooling per model card.
+    Baseline model for the retrieval eval set.
+
+bge-large-en-v1.5:
+  backend: sentence-transformers
+  doc_model: BAAI/bge-large-en-v1.5
+  dim: 1024
+  max_length: 512
+  query_prefix: "Represent this sentence for searching relevant passages: "
+  normalize: true
+  license: MIT
+  notes: >-
+    BAAI general embedding, strong on MTEB. Query-only prefix per model card;
+    passages stay unprefixed.
+
+bge-base-en-v1.5:
+  backend: sentence-transformers
+  doc_model: BAAI/bge-base-en-v1.5
+  dim: 768
+  max_length: 512
+  query_prefix: "Represent this sentence for searching relevant passages: "
+  normalize: true
+  license: MIT
+  notes: >-
+    Smaller BGE variant, matches MedCPT dim (768) -- isolates model quality
+    from dimensionality effects.
+
+e5-large-v2:
+  backend: sentence-transformers
+  doc_model: intfloat/e5-large-v2
+  dim: 1024
+  max_length: 512
+  doc_prefix: "passage: "
+  query_prefix: "query: "
+  normalize: true
+  license: MIT
+  notes: >-
+    Microsoft E5 instruction-tuned. Both sides require the documented
+    "passage: " / "query: " prefixes, otherwise retrieval collapses.
+
+gte-large:
+  backend: sentence-transformers
+  doc_model: thenlper/gte-large
+  dim: 1024
+  max_length: 512
+  normalize: true
+  license: MIT
+  notes: >-
+    Alibaba GTE, no prefix required per model card.
+
+nomic-embed-text-v1.5:
+  backend: sentence-transformers
+  doc_model: nomic-ai/nomic-embed-text-v1.5
+  dim: 768
+  max_length: 8192
+  doc_prefix: "search_document: "
+  query_prefix: "search_query: "
+  normalize: true
+  trust_remote_code: true
+  license: Apache-2.0
+  notes: >-
+    Long-context (8192). Prefix-sensitive. Matryoshka dims supported but we
+    use the default 768 for parity with MedCPT.
+
+all-mpnet-base-v2:
+  backend: sentence-transformers
+  doc_model: sentence-transformers/all-mpnet-base-v2
+  dim: 768
+  max_length: 384
+  normalize: true
+  license: Apache-2.0
+  notes: >-
+    Classic sentence-transformer baseline. Included as a sanity floor: any
+    candidate must beat this on the probe set.
+
+jina-v3:
+  backend: jina-v3
+  doc_model: jinaai/jina-embeddings-v3
+  dim: 1024
+  max_length: 8194
+  trust_remote_code: true
+  license: CC-BY-NC-4.0
+  notes: >-
+    Jina v3 (570M), uses task-specific LoRA adapters. Non-commercial license.
+
+jina-v4:
+  backend: jina-v4
+  doc_model: jinaai/jina-embeddings-v4
+  dim: 2048
+  max_length: 8192
+  trust_remote_code: true
+  license: Qwen Research License
+  notes: >-
+    Jina v4 (4B params), requires ~12 GB VRAM. Matryoshka-capable; we use
+    the full 2048 to avoid confounding dim with model. License inherited
+    from Qwen2.5-VL-3B (the HF card reports CC-BY-NC-4.0 was an early-
+    release error). Selected as the default KB encoder via #83 for its
+    top recall@5/@10 and native multimodal support (text + table/figure
+    images via a single shared vector space).
+
+openai-small:
+  backend: openai
+  doc_model: text-embedding-3-small
+  dim: 1536
+  normalize: true
+  license: Proprietary (API)
+  notes: >-
+    Needs OPENAI_API_KEY. Dim is Matryoshka-truncated from the native 1536.
+
+openai-large:
+  backend: openai
+  doc_model: text-embedding-3-large
+  dim: 3072
+  normalize: true
+  license: Proprietary (API)
+  notes: >-
+    Needs OPENAI_API_KEY. Upper-end closed-source baseline.

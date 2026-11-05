@@ -1,0 +1,153 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "surgagent"
+version = "0.1.0"
+description = "An OpenAI Gym-style agentic environment for surgical AI research"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "SurgAgentGym Contributors" },
+]
+keywords = ["reinforcement-learning", "LLM", "agents", "surgical-AI", "benchmark"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    "gymnasium>=0.29.0",
+    "imageio-ffmpeg>=0.5.1",
+    "numpy>=1.24.0",
+    "pillow>=10.0.0",
+    "pyyaml>=6.0",
+    "scipy>=1.10.0",
+]
+
+[project.optional-dependencies]
+# OpenAI / Azure / vLLM agent
+openai = ["openai>=1.99.1"]
+
+# Anthropic Claude agent
+anthropic = ["anthropic>=0.40.0"]
+
+# HuggingFace local inference
+hf = [
+    "transformers>=4.57.0,<5",
+    "accelerate>=0.27.0",
+    "qwen-vl-utils==0.0.14",
+]
+
+# HuggingFace with BitsAndBytes quantisation
+hf-quant = [
+    "surgagent[hf]",
+    "bitsandbytes>=0.43.0",
+]
+
+# Local vLLM serving
+# Let vLLM's own package metadata select the compatible torch stack.
+vllm = [
+    "surgagent[openai]",
+    "vllm==0.11.0",
+]
+
+# Parallel batch execution
+parallel = ["joblib>=1.3.0"]
+
+# RemoteToolbox HTTP client
+toolbox = [
+    "requests>=2.31.0",
+]
+
+# Toolbox HTTP server (runs inside Docker)
+server = [
+    "requests>=2.31.0",
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.29.0",
+    "pydantic>=2.0.0",
+]
+
+# Knowledge base retrieval (Qdrant dense + local BM25)
+kb = [
+    "qdrant-client>=1.12.0",
+    "sentence-transformers>=2.2.0",
+    "rank-bm25>=0.2.2",
+    "open-clip-torch>=2.20.0,<3.0",
+]
+
+# ASR draft subtitle generation
+asr = [
+    "faster-whisper>=1.0",
+]
+
+# KB ingest pipeline (layout-aware PDF parsing + embedding)
+kb-ingest = [
+    "surgagent[kb]",
+    "docling>=2.0",
+    "beautifulsoup4>=4.12",
+]
+
+# Optional multimodal table-image embeddings (ColPali)
+kb-colpali = [
+    "surgagent[kb-ingest]",
+    "colpali-engine",
+]
+
+# Development / testing
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.4.0",
+    "mypy>=1.8.0",
+    "pre-commit>=3.6.0",
+]
+
+# Everything
+all = [
+    "surgagent[anthropic,hf-quant,vllm,parallel,kb,asr,dev]",
+]
+
+[project.scripts]
+surgagent-batch   = "scripts.run_batch:main"
+surgagent-chatbot = "scripts.run_chatbot:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["surgagent*", "envs*", "benchmarks*", "scripts*", "configs*"]
+
+[tool.setuptools.package-data]
+configs = ["**/*.yaml", "**/*.jinja"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Ruff (linter + formatter)
+# ──────────────────────────────────────────────────────────────────────────────
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Pytest
+# ──────────────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Mypy
+# ──────────────────────────────────────────────────────────────────────────────
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true

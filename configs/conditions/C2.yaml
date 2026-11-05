@@ -1,0 +1,27 @@
+name: C2
+description: Pilot knowledge condition. Perceive + retrieve tools with pilot KB.
+tools:
+  - perceive
+enable_retrieve: true
+kb_variant: pilot
+
+# Retrieval pipeline (RRF + jina rerank + diversify).
+# Values mirror DEFAULT_RETRIEVAL in surgagent/knowledge_base/qdrant_kb.py;
+# listed here explicitly so each condition's retrieval setup is visible at
+# a glance. See docs/retrieve_pipeline.md for what each knob does.
+retrieval:
+  rerank_enabled:    true
+  rerank_model_key:  jina-reranker-v2     # registry key in configs/kb/reranker_models.yaml
+  prefetch_dense:    100
+  prefetch_bm25:     100
+  rrf_k:             60
+  rerank_top_n:      30
+  rerank_floor:      0.3
+
+# Optional per-condition whitelist for retrieve(knowledge_type=...). Unset
+# (the default) means all four knowledge types are accepted. Narrowing per
+# the condition ladder (declarative @ C1, procedural @ C2, ...) is tracked
+# in issue #50; the plumbing lives in RetrieveTool's `allowed_knowledge_types`.
+# allowed_knowledge_types:
+#   - declarative
+#   - procedural

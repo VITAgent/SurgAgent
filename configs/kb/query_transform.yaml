@@ -1,0 +1,103 @@
+# Query-transformation registry for #90 (query rewriting + HyDE).
+#
+# This file is the single source of *backend wiring* (synonym dict
+# path, LLM endpoint / model / prompts, max_paraphrases caps,
+# overlap floor) consumed by:
+#
+#   surgagent.knowledge_base.query_transform.load_query_transform_config()
+#   QdrantKnowledgeBase._query_transform_config()
+#
+# Activation, however, is **not** driven by ``defaults.rewriter`` /
+# ``defaults.hyde`` here. Those fields are advisory documentation:
+# they tell readers what the recommended mode is. The actual on/off
+# switch lives at ``QdrantKnowledgeBase`` construction:
+#
+#   kb = QdrantKnowledgeBase(config={
+#       "query_rewriter_kind": "rule_based",   # turns it on
+#       "hyde_enabled": True,                  # turns HyDE on
+#   })
+#
+# Both default to ``None`` / ``False`` in the KB constructor so
+# callers see byte-identical behaviour to pre-#90 retrieval until
+# they opt in. The yaml below is consulted for the *backend*
+# settings of whichever mode is active.
+#
+# Two orthogonal transforms can be enabled or disabled independently:
+#
+# rewriter:
+#   "rule_based"   — deterministic synonym substitution from
+#                    configs/kb/synonym_dict.yaml. Cheap, no LLM.
+#   "llm"          — paraphrase via an OpenAI-compatible chat endpoint.
+#                    Generalises better at the cost of one LLM call per
+#                    retrieve(). Disabled by default.
+#   "hybrid"       — rules first; LLM emits N additional paraphrases.
+#   null           — no rewriting (the agent's raw query goes straight
+#                    to the dense + BM25 stage).
+#
+# hyde:
+#   true           — generate a hypothetical answer chunk via the LLM,
+#                    embed it with the dense encoder, and merge its
+#                    candidate pool with the raw-query pool.
+#   false          — disabled.
+#
+# Toggling either transform OFF must leave the retrieval path
+# byte-identical to the pre-#90 behaviour, so ablations remain clean.
+
+defaults:
+  rewriter: rule_based
+  hyde: false
+  # Cap on how many distinct query strings (raw + paraphrases) we run
+  # against Qdrant before merging into a single candidate pool. Higher
+  # = more recall, more latency; calibrate against the #89 eval set.
+  max_queries: 4
+  # Soft floor on the keyword overlap between the rewritten query and
+  # the original. Below this, the rewriter discards the paraphrase as
+  # "too divergent" — guards against an LLM hallucinating an unrelated
+  # query. 0.20 lets abbreviation expansions through (a query of
+  # 3 tokens with a single multi-word abbreviation expanded to 3-4
+  # tokens drops Jaccard overlap into the 0.25 - 0.30 range, which is
+  # still on-topic) while still rejecting fully unrelated queries.
+  min_token_overlap: 0.20
+
+llm:
+  # Default LLM endpoint for both LLM rewriting and HyDE. Uses an
+  # OpenAI-compatible chat-completions API so vLLM, OpenAI, and any
+  # compatible adapter (LM Studio, Together, etc.) work without code
+  # changes. Override per-instance via QdrantKnowledgeBase config.
+  endpoint: ${OPENAI_API_BASE:-https://api.openai.com/v1}
+  model: gpt-4o-mini
+  api_key_env: OPENAI_API_KEY
+  timeout_sec: 30
+  # System prompt for paraphrase rewriting. Designed to keep the
+  # rewriter focused on surgical-domain terminology and to avoid
+  # introducing new constraints that the agent did not ask for.
+  rewrite_system_prompt: |
+    You generate paraphrases of surgical knowledge-need queries for a
+    research knowledge-base retrieval system. Output JSON exactly:
+    {"paraphrases": ["...", "...", "..."]}
+    Each paraphrase must:
+      - preserve the original query's intent and procedure scope
+      - use canonical surgical terminology where possible
+      - introduce no new entities the original query did not contain
+      - be a single short sentence (no preamble, no explanation)
+    Generate 2-3 paraphrases. Do not include the original query.
+  # System prompt for HyDE generation.
+  hyde_system_prompt: |
+    You generate a single hypothetical answer chunk that would ideally
+    answer a surgical knowledge-need query in a clinical knowledge base
+    (textbook / society guideline / case-record style). Output JSON:
+    {"chunk": "..."}
+    The chunk must:
+      - read like a paragraph from a surgical textbook or guideline
+      - directly address the query in 4-8 sentences
+      - use canonical surgical terminology
+      - introduce no claims that contradict standard surgical practice
+      - not include disclaimers, prefaces, or self-references
+
+rule_based:
+  synonym_dict_path: configs/kb/synonym_dict.yaml
+  # Maximum number of paraphrases the rule-based path emits per query.
+  # The rule-based rewriter generates one paraphrase per dictionary
+  # match, and may produce many for queries with multiple matches; this
+  # caps the fan-out before the multi-query merge.
+  max_paraphrases_per_query: 3

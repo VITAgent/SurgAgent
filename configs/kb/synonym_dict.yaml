@@ -1,0 +1,133 @@
+# Surgical abbreviation + synonym dictionary for the rule-based query
+# rewriter (#90).
+#
+# Each entry maps a short / colloquial form to one or more canonical
+# expansions. The rewriter substitutes the short form with the first
+# expansion (deterministic) and emits each remaining expansion as an
+# additional paraphrase, so a single agent query like "CVS in lap chole"
+# can fan out to:
+#
+#   "Critical View of Safety in lap chole"
+#   "CVS in laparoscopic cholecystectomy"
+#   "Critical View of Safety in laparoscopic cholecystectomy"
+#
+# Loader: surgagent.knowledge_base.query_transform.load_synonym_dict()
+#
+# Conventions
+# -----------
+# - Keys are matched case-insensitively but only as whole tokens
+#   (word-boundary regex), so "lap" expands to "laparoscopic" but
+#   "lapse" is left alone.
+# - Multi-word keys ("critical view of safety") are matched too;
+#   they let the dict round-trip in both directions if the canonical
+#   form is also listed under it.
+# - Keep entries short and surgical-domain-specific. A real medical
+#   thesaurus (UMLS, SNOMED) is the long-term answer; this is a
+#   curated starter set focused on the abbreviations the SurgAgentGym
+#   benchmarks (cholec80-CVS, GraSP, MultiBypass140, PitVis, HeiChole,
+#   AutoLaparo, CataractsX, CholecT50) actually surface.
+
+# --- abbreviations: laparoscopic / surgical short-hand ---------------
+lap:
+  - laparoscopic
+lap chole:
+  - laparoscopic cholecystectomy
+chole:
+  - cholecystectomy
+ry:
+  - Roux-en-Y
+ryba:
+  - Roux-en-Y gastric bypass
+rygb:
+  - Roux-en-Y gastric bypass
+sg:
+  - sleeve gastrectomy
+ovd:
+  - ophthalmic viscosurgical device
+ot:
+  - operating room
+
+# --- safety-critical anatomy / steps ---------------------------------
+cvs:
+  - Critical View of Safety
+  - critical view of safety in laparoscopic cholecystectomy
+calot:
+  - Calot's triangle
+  - hepatocystic triangle
+ddvc:
+  - deep dorsal venous complex
+sv dissection:
+  - seminal vesicle dissection
+ppc:
+  - prostatic pedicle control
+bnt:
+  - bladder neck transection
+
+# --- bariatric ------------------------------------------------------
+gja:
+  - gastrojejunostomy
+  - gastrojejunal anastomosis
+jja:
+  - jejunojejunostomy
+  - jejunojejunal anastomosis
+gpc:
+  - gastric pouch creation
+
+# --- pituitary / endoscopic skull base -------------------------------
+tss:
+  - transsphenoidal surgery
+  - endoscopic transsphenoidal pituitary surgery
+sella:
+  - sella turcica
+sellotomy:
+  - sellotomy
+  - sella floor opening
+
+# --- cataract / phacoemulsification ----------------------------------
+phaco:
+  - phacoemulsification
+i&a:
+  - irrigation and aspiration
+i and a:
+  - irrigation and aspiration
+ccc:
+  - continuous curvilinear capsulorhexis
+  - capsulorhexis
+
+# --- skill assessment / OSATS rubric ---------------------------------
+osats:
+  - Objective Structured Assessment of Technical Skills
+  - OSATS rubric
+gerss:
+  - Global Evaluative Assessment of Robotic Skills
+goals:
+  - Global Operative Assessment of Laparoscopic Skills
+
+# --- procedural verbs (paraphrasing) ---------------------------------
+phase:
+  - surgical phase
+  - operative step
+step:
+  - surgical step
+  - operative phase
+identify:
+  - identify
+  - confirm
+  - recognise
+criteria:
+  - criteria
+  - definition
+  - indicators
+  - landmarks
+
+# --- forward-direction expansions (canonical → abbrev) so the rewriter
+#     also produces the short form when the agent uses the long form.
+critical view of safety:
+  - CVS
+laparoscopic cholecystectomy:
+  - lap chole
+roux-en-y gastric bypass:
+  - RYGB
+  - Roux-en-Y bypass
+phacoemulsification:
+  - phaco

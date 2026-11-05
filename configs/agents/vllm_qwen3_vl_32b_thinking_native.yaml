@@ -1,0 +1,58 @@
+provider: vllm
+model: Qwen/Qwen3-VL-32B-Thinking
+api_key: EMPTY
+# Native <tool_call> tool calling. The server MUST be started with:
+#   --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser deepseek_r1
+# Without those, vLLM returns the raw <tool_call>/<think> text and neither
+# tool_calls nor reasoning_content is populated.
+contract: qwen_native
+vision: true
+max_frames: 16
+temperature: 0.0
+# Sized from the observed native <think> distribution, not a guess: across 182
+# steps of the C1/C3 debug sweeps the reasoning alone reached ~3.1k tokens at
+# p95 and ~4.2k at p99. At max_tokens=4096 that budget was exhausted before the
+# <tool_call> could be emitted, killing 2/44 C1 episodes outright (the model had
+# already found the right answer in one of them). 8192 was the first fix; the
+# 2026-08-02 debug sweep still lost 3/308 episodes the same way (finish_reason=
+# length, <think> never closed so reasoning_content came back EMPTY, 7-11 min
+# burned, empty prediction scored as wrong) — all three in cholect50/
+# tool_localization, two of them on the same frame.
+#
+# 32768 was then tried and RULED OUT by experiment: it rescued none of the three.
+# The loop simply ran 4x longer and the failure moved from "truncated at 11 min"
+# to "client timeout at ~50 min with nothing returned at all" — strictly worse,
+# because a timeout returns no text, so even the truncated thinking is lost.
+# Root cause turned out not to be the budget: the tool_localization template
+# asserted "One type of surgical instrument is in use in this frame" while the
+# failing frames plainly show two, and the reasoning oscillated between them
+# until it ran out. Fixed in the template (2026-08-02); do not re-raise this
+# ceiling looking for a loop fix — a loop exhausts any ceiling.
+#
+# Headroom is not the constraint either way: the largest prompt measured on this
+# suite is ~14k tokens (heichole, 16 frames x 480 visual tokens + ~6k of text)
+# against a server MAX_MODEL_LEN of 96000. Note that MAX_MODEL_LEN covers prompt
+# AND generation together — vLLM rejects prompt_tokens + max_tokens beyond it, so
+# max_tokens=96000 would fail every call.
+#
+# This is a ceiling, not a quota — the median step still spends ~1k tokens — so
+# 16384 costs nothing on normal steps while capping what a pathological one burns.
+max_tokens: 16384
+n_retries: 2
+api_mode: chat
+# Reasoning ON so the contract records the model's <think> trace, which the
+# reasoning parser returns as message.reasoning_content. deepseek_r1, not
+# qwen3: this template pre-fills the opening <think> tag, so the output has
+# only the closing tag — the qwen3 parser needs both and extracts nothing. Unlike the
+# guided path, this is the model's native thinking rather than a forced JSON
+# field, so it genuinely precedes and drives the tool call.
+reasoning_mode: on
+#
+# Deliberately NOT set, unlike vllm_qwen3_vl_32b_thinking.yaml (the guided
+# variant). Those knobs existed only to work around guided JSON fighting the
+# Thinking model:
+#   guided_decoding_backend  — guided_json is mutually exclusive with the
+#                              native tool parser and is what suppressed <think>
+#   frequency_penalty: 0.3   — broke whitespace death-loops inside the forced
+#                              reasoning JSON field; the native <think> block
+#                              has no such stall window

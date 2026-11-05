@@ -1,0 +1,38 @@
+# Probe-query generation config for the retrieval evaluation set (#89, Phase 1).
+#
+# The module `surgagent.knowledge_base.eval.probe_queries` loads this file and
+# generates 3 probe queries (easy / medium / hard) per text chunk via the LLM
+# specified below.  Override with `--config path/to/other.yaml` on the CLI.
+
+provider: openai            # openai | azure
+model: gpt-4o               # scale-up run uses gpt-4o across all tiers (#89)
+
+# API connection.  Leave `api_key` / `base_url` null to use env vars:
+#   OPENAI_API_KEY, OPENAI_BASE_URL (openai)
+#   AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, OPENAI_API_VERSION (azure)
+api_key: null
+base_url: null
+api_version: null           # Azure only
+
+# Generation parameters.
+temperature: 0.4            # low-moderate; enough variation across difficulties
+max_tokens: 800             # 3 queries + minor JSON overhead
+n_retries: 3                # retry on parse / rate-limit failures
+
+# Query generation settings.
+num_queries_per_chunk: 3    # one per difficulty level
+difficulties:
+  - easy                    # close paraphrase of chunk content
+  - medium                  # requires semantic understanding
+  - hard                    # maps observation to knowledge need (domain reasoning)
+
+# Input / output paths.  Resolved via
+# `surgagent.knowledge_base.ingest._paths.resolve_pipeline_path`, which maps
+# relative paths under `surgagent/knowledge_base/data/` (the DATA_ROOT).
+chunks_root: derived/kb_v2/stage4_chunks
+output_path: derived/eval/probe_queries.jsonl
+
+# Chunk filtering.
+min_chunk_chars: 200        # skip very short / fragmentary chunks
+element_types:              # only these element types are processed in Phase 1
+  - text

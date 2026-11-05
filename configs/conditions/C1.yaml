@@ -1,0 +1,5 @@
+name: C1
+description: Visual perception condition. Perceive tool enabled, knowledge retrieval disabled.
+tools:
+  - perceive
+enable_retrieve: false

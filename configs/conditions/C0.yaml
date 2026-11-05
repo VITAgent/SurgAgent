@@ -1,0 +1,5 @@
+name: C0
+description: No-tool baseline. Single-step direct answer with no tools or knowledge retrieval.
+tools: []
+enable_retrieve: false
+no_tool: true

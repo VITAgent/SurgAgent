@@ -1,0 +1,21 @@
+provider: vllm
+model: Qwen/Qwen3-VL-32B-Thinking
+api_key: EMPTY
+contract: vllm_guided
+guided_decoding_backend: xgrammar
+vision: true
+max_frames: 16
+temperature: 0.0
+# Thinking model: give room for the reasoning field (capped at 4000 chars in
+# VLLMGuidedContract) plus the action JSON.
+max_tokens: 4096
+# Break degenerate whitespace loops in the reasoning field (Thinking model stalls
+# on whitespace under guided JSON, truncating the JSON → parse failure / null).
+frequency_penalty: 0.3
+# Retry once more if a generation still truncates, so a stalled attempt recovers.
+n_retries: 2
+api_mode: chat
+# Reasoning ON so the guided schema includes a (required, reasoning-first)
+# reasoning field — otherwise guided JSON decoding suppresses the Thinking
+# model's reasoning and it behaves like Instruct.
+reasoning_mode: on
