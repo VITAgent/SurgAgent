@@ -84,7 +84,7 @@ The second step writes `raw_data/knowledge_base/chunks/case_record_curated/`, wh
 python scripts/ingest_legacy_kb.py --source-type all
 ```
 
-This embeds the transcripts with `jina-embeddings-v4` and appends them to the existing collection. Frames are stored in the payload (`image_paths`) and returned with the hit; they are not embedded.
+This embeds the transcripts and case statements with `jina-embeddings-v4` and appends them to the existing collection. Tutorial-video frames additionally get one image vector per clip: the 4 frames `retrieve()` shows (`--frames-per-clip`) are image-embedded with `jina-embeddings-v4` and mean-pooled. This needs the `image` vector space created in step 1 by `--table-image-model jina-v4`. Case-record frames are stored in the payload (`image_paths`) and returned with the hit, but not embedded.
 
 ## Retrieval
 

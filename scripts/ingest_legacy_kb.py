@@ -4,8 +4,10 @@
 Incremental upsert into an existing index:
     1. Load chunks (legacy_chunks.iter_*) and resolve their frame paths.
     2. Map each chunk to an index item dict (chunk_to_item).
-    3. Embed transcripts only with jina-v4 (embed_legacy_text); image
-       frames ride along in the payload as ``image_paths``.
+    3. Embed the text (transcript / case statement) with jina-v4
+       (embed_legacy_text). Tutorial-video frames additionally get one
+       jina-v4 image vector per clip (embed_clip_frames); case-record frames
+       only ride along in the payload as ``image_paths``.
     4. Per-source artifacts are written to
        ``surgagent/knowledge_base/data/derived/kb_v2/stage5_embeddings/<source>/``
        so full rebuilds via ``staged_pipeline.build_stage_output_index``
@@ -44,6 +46,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from surgagent.knowledge_base.ingest._paths import KB_V2_ROOT, kb_v2_stage_dir  # noqa: E402
 from surgagent.knowledge_base.ingest.embed import (  # noqa: E402
     create_embedder,
+    embed_clip_frames,
     embed_legacy_text,
 )
 from surgagent.knowledge_base.ingest.index import DEFAULT_COLLECTION, append_to_index  # noqa: E402
@@ -165,6 +168,16 @@ def main() -> int:
         help="Embedding batch size (default: 64).",
     )
     parser.add_argument(
+        "--frames-per-clip", type=int, default=4,
+        help=("Tutorial frames per clip that are image-embedded and mean-pooled "
+              "into the clip's image vector (default: %(default)s, the frames "
+              "retrieve() shows). 0 disables frame embeddings."),
+    )
+    parser.add_argument(
+        "--image-batch-size", type=int, default=8,
+        help="Frames per image-encoder batch (default: %(default)s).",
+    )
+    parser.add_argument(
         "--limit", type=int, default=None,
         help=("Per-source-file row cap for smoke runs. case=N → N per dataset (≤11N). "
               "tutorial=N → N total. Omit for full ingest."),
@@ -222,6 +235,14 @@ def main() -> int:
         report = embed_legacy_text(
             items, out_dir, embedder, batch_size=args.batch_size,
         )
+        image_report = None
+        if source_id == TUTORIAL_VIDEO_SOURCE_ID and args.frames_per_clip > 0:
+            print(f"[ingest] embed tutorial frames ({args.frames_per_clip} per clip)", flush=True)
+            image_report = embed_clip_frames(
+                items, out_dir, embedder,
+                frames_per_clip=args.frames_per_clip,
+                batch_size=args.image_batch_size,
+            )
         if args.dry_run:
             print(f"[ingest] dry-run: skipping upsert for {source_id}", flush=True)
             continue
@@ -235,6 +256,8 @@ def main() -> int:
             collection_name=args.collection_name,
             qdrant_url=args.qdrant_url,
             batch_size=args.upsert_batch_size,
+            image_embeddings_path=image_report["embeddings_path"] if image_report else None,
+            image_item_ids_path=image_report["item_ids_path"] if image_report else None,
         )
         upsert_results.append({"source": source_id, "manifest": manifest})
 

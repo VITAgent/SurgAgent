@@ -965,12 +965,13 @@ def run_embedding(
 
 
 # ---------------------------------------------------------------------------
-# Text-embedding driver for case_record + tutorial_video chunks
+# Embedding drivers for case_record + tutorial_video chunks
 #
-# Pure text embedding for chunks loaded by
-# ``surgagent.knowledge_base.ingest.legacy_chunks``. Image frames ride along
-# in the payload (``image_paths``); they are NOT embedded -- the transcript
-# is the sole retrieval key.
+# Chunks loaded by ``surgagent.knowledge_base.ingest.legacy_chunks`` are
+# retrieved over their text (transcript / case statement). Tutorial-video
+# frames additionally get an image vector in the same jina-v4 space
+# (``embed_clip_frames``), which retrieval fuses as an extra dense signal;
+# case-record frames are only attached to results.
 #
 # Output layout matches the per-source stage-5 convention so rebuilds via
 # ``staged_pipeline.build_stage_output_index`` pick this up automatically:
@@ -1073,6 +1074,107 @@ def embed_legacy_text(
         "embeddings_path": str(emb_path),
         "item_ids_path": str(ids_path),
         "elapsed_seconds": elapsed,
+    }
+
+
+
+def embed_clip_frames(
+    items: list[dict],
+    output_dir: Path,
+    embedder: Any,
+    *,
+    frames_per_clip: int = 4,
+    batch_size: int = 8,
+) -> dict[str, Any]:
+    """Embed each clip's frames into one image vector and write the sidecars.
+
+    For every item with ``image_paths`` the frames are subsampled to
+    ``frames_per_clip`` exactly as ``QdrantKnowledgeBase.retrieve`` picks the
+    frames it shows the agent, encoded with ``embedder.encode_image_batch``
+    (jina-embeddings-v4 image side, same space as the text vectors), and
+    mean-pooled into one L2-normalised vector per clip. Items without frames
+    get no image vector.
+
+    Writes ``image_embeddings.npy`` + ``image_item_ids.json`` to
+    ``output_dir``; ``build_index`` and ``append_to_index`` read them as the
+    ``image`` named vector.
+    """
+    from surgagent.knowledge_base.qdrant_kb import _uniform_subsample  # noqa: PLC0415
+
+    if frames_per_clip <= 0:
+        raise ValueError("frames_per_clip must be positive")
+    encode_image_batch = getattr(embedder, "encode_image_batch", None)
+    if encode_image_batch is None:
+        raise RuntimeError(
+            "The embedder has no image side (encode_image_batch); frame "
+            "embeddings need jina-embeddings-v4."
+        )
+
+    clips: list[tuple[str, list[str]]] = []
+    for item in items:
+        frames = _uniform_subsample(list(item.get("image_paths") or []), frames_per_clip)
+        if frames:
+            clips.append((str(item["item_id"]), frames))
+
+    start = time.time()
+    clip_vectors: list[np.ndarray] = []
+    sums: dict[int, np.ndarray] = {}
+    batch_paths: list[str] = []
+    batch_owner: list[int] = []
+
+    def _flush() -> None:
+        if not batch_paths:
+            return
+        emb = np.asarray(encode_image_batch(list(batch_paths)), dtype=np.float32)
+        if emb.shape[0] != len(batch_paths):
+            raise ValueError(
+                f"Image encoder returned {emb.shape[0]} rows for {len(batch_paths)} frames"
+            )
+        for row, owner in zip(emb, batch_owner, strict=True):
+            sums[owner] = sums[owner] + row if owner in sums else row.copy()
+        batch_paths.clear()
+        batch_owner.clear()
+
+    for clip_idx, (_, frames) in enumerate(clips):
+        for frame in frames:
+            batch_paths.append(frame)
+            batch_owner.append(clip_idx)
+            if len(batch_paths) >= batch_size:
+                _flush()
+        if (clip_idx + 1) % 1000 == 0:
+            print(f"  [embed_clip_frames] {clip_idx + 1}/{len(clips)} clips", flush=True)
+    _flush()
+
+    for clip_idx, (_, frames) in enumerate(clips):
+        mean = sums[clip_idx] / float(len(frames))
+        clip_vectors.append(mean)
+
+    clip_ids = [clip_id for clip_id, _ in clips]
+    matrix = (
+        _l2_normalize(np.vstack(clip_vectors))
+        if clip_vectors
+        else np.zeros((0, int(getattr(embedder, "dim", 0))), dtype=np.float32)
+    )
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    emb_path = out_dir / "image_embeddings.npy"
+    ids_path = out_dir / "image_item_ids.json"
+    np.save(str(emb_path), matrix.astype(np.float32))
+    ids_path.write_text(json.dumps(clip_ids), encoding="utf-8")
+    meta = {
+        "num_items": len(clip_ids),
+        "frames_per_clip": frames_per_clip,
+        "pooling": "mean of L2-normalised frame embeddings, re-normalised",
+        "embedding_shape": list(matrix.shape),
+        "elapsed_seconds": round(time.time() - start, 1),
+    }
+    (out_dir / "image_embedding_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"[embed_clip_frames] done: {len(clip_ids)} clips -> {out_dir}")
+    return {
+        "num_items": len(clip_ids),
+        "embedding_dim": int(matrix.shape[1]) if matrix.ndim == 2 else 0,
+        "embeddings_path": str(emb_path),
+        "item_ids_path": str(ids_path),
     }
 
 

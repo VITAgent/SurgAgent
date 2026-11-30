@@ -10,9 +10,10 @@ root (tutorial_video), and yields index item dicts ready for
 
 Design choices:
 
-* Text-only retrieval: the transcript is the embedding key. Frame paths
-  ride along in the payload as ``image_paths`` for the agent's downstream
-  visual reasoning -- they are NOT embedded.
+* The transcript / case statement is the text embedding key. Frame paths
+  ride along in the payload as ``image_paths`` and are attached to results;
+  tutorial-video frames additionally get a clip-level image vector
+  (``embed.embed_clip_frames``), case-record frames are not embedded.
 * Each chunk → one item dict → one Qdrant point. Multi-frame evidence is
   carried by ``image_paths`` (list); ``image_path`` (singular, shared with
   PDF table/figure chunks) holds the first frame.

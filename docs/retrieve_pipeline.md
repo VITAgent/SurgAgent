@@ -88,7 +88,7 @@ in the next turn — see §6.
 | Stage | Purpose | Notes |
 |---|---|---|
 | **text-vector top-100** | semantic text recall | Qdrant native filter on `source_type` (no Python post-filter); jina-v4 text vector |
-| **image-vector top-100** | visual/table recall | Runs when the collection has the `image` named vector; same source filter; Jina-v4 image vectors share the text embedding space |
+| **image-vector top-100** | visual recall | Runs when the collection has the `image` named vector; same source filter. Tables and figures have one image vector per crop, tutorial clips one mean-pooled vector of their frames; Jina-v4 image vectors share the text embedding space |
 | **BM25 top-100** | lexical recall | local sidecar; only chunks of the selected `source_type` are ranked (membership read from Qdrant with the same filter as the dense pass, cached per source); chunks without a lexical match (score 0) are not ranked |
 | **union by unit_id** | combine pools | deduplicates text and image representations of the same table/chunk before scoring |
 | **RRF (k=60)** | score-free fusion | sums `1/(60+r_i)` over text-vector, image-vector, and BM25 rankings, where `r_i` is the 1-based rank in ranking `i`; missing rankings contribute 0 |

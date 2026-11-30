@@ -589,13 +589,19 @@ def append_to_index(
     qdrant_url: str | None = None,
     qdrant_path: str | Path | None = None,
     batch_size: int = 256,
+    image_embeddings_path: str | Path | None = None,
+    image_item_ids_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Append new items to an existing Qdrant collection (Plan B, #121).
+    """Append new items to an existing Qdrant collection.
 
     ``items_path`` / ``embeddings_path`` / ``item_ids_path`` point at the
     per-source artifacts produced by ``embed_legacy_text``. The collection
     at ``collection_name`` must already exist with a compatible vector
     dimension; we verify dim before upsert and abort on mismatch.
+
+    ``image_embeddings_path`` / ``image_item_ids_path`` (from
+    ``embed_clip_frames``) add an ``image`` vector to the matching items; the
+    collection must then have an ``image`` vector space of the same size.
     """
     from qdrant_client import QdrantClient
     from qdrant_client.http import models as qmodels
@@ -613,6 +619,14 @@ def append_to_index(
     raw_items = _load_jsonl(items_file)
     purged_items = purge_records(raw_items, deduplicate=False)
     embedding_map = _load_embeddings(emb_file, ids_file)
+    if (image_embeddings_path is None) != (image_item_ids_path is None):
+        raise ValueError(
+            "Pass both image_embeddings_path and image_item_ids_path, or neither."
+        )
+    image_embedding_map = _load_embeddings(
+        Path(image_embeddings_path) if image_embeddings_path is not None else None,
+        Path(image_item_ids_path) if image_item_ids_path is not None else None,
+    )
 
     qualifying: list[tuple[str, dict[str, Any]]] = []
     excluded_count = 0
@@ -671,6 +685,21 @@ def append_to_index(
             f"Embedding dim mismatch: incoming {dim} vs collection {coll_dim}. "
             f"Re-run with a matching embedder."
         )
+    image_dim: int | None = None
+    if image_embedding_map:
+        image_dim = int(np.asarray(next(iter(image_embedding_map.values()))).reshape(-1).size)
+        coll_image = coll_vectors.get(VECTOR_IMAGE) if isinstance(coll_vectors, dict) else None
+        if coll_image is None:
+            raise ValueError(
+                f"Collection {collection_name!r} has no {VECTOR_IMAGE!r} vector space. "
+                "Build the text index with image embeddings "
+                "(scripts/rebuild_kb.py --table-image-model jina-v4) first."
+            )
+        if int(coll_image.size) != image_dim:
+            raise ValueError(
+                f"Image embedding dim mismatch: incoming {image_dim} vs "
+                f"collection {coll_image.size}."
+            )
 
     new_tokens_by_id: dict[str, list[str]] = {}
 
@@ -685,9 +714,14 @@ def append_to_index(
                 raise ValueError(
                     f"Embedding dim mismatch for {unit_id}: {vec.size} vs {dim}"
                 )
+            point_vectors = {VECTOR_TEXT: vec.tolist()}
+            image_vec = image_embedding_map.get(unit_id)
+            if image_vec is not None:
+                point_vectors[VECTOR_IMAGE] = np.asarray(image_vec, dtype=np.float32).reshape(-1).tolist()
+                payload["image_embedding_ready"] = True
             yield qmodels.PointStruct(
                 id=_qdrant_point_id(unit_id),
-                vector={VECTOR_TEXT: vec.tolist()},
+                vector=point_vectors,
                 payload=payload,
             )
 
@@ -722,6 +756,10 @@ def append_to_index(
             "num_excluded": excluded_count,
             "num_missing_embeddings": missing_embedding_count,
             "embedding_dim": dim,
+            "num_image_embeddings": len(
+                [uid for uid, _ in qualifying if uid in image_embedding_map]
+            ),
+            "image_embedding_dim": image_dim,
             "items_path": str(items_file),
             "embeddings_path": str(emb_file),
             "item_ids_path": str(ids_file),
