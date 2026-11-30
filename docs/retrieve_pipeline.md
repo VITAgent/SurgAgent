@@ -101,9 +101,8 @@ candidates regardless of the corpus size.
 
 ### Why source-filter at the KB level (and not as a re-rank prior)
 
-Up until #122 the pipeline returned a fixed *modality-diversified*
-pair (1 video + 1 text). After our 661-query empirical analysis (see
-[`docs/sweep_reports/`](sweep_reports/)) we confirmed that **agents
+An earlier version of the pipeline returned a fixed *modality-diversified*
+pair (1 video + 1 text). A 661-query empirical analysis confirmed that **agents
 ask source-specific knowledge questions**, not modality-balanced
 ones — they explicitly want "the criterion in a guideline" or "an
 example from a labeled case". So the agent picks the source upfront,
@@ -248,7 +247,7 @@ the agent *which* rule fired, *current usage*, and *what to do next*.
 ## 8. Configuration knobs
 
 Lives in each retrieve-enabled condition YAML
-(`configs/conditions/{C2,C3,C4,C-Full}.yaml`) under `retrieval:`:
+(`configs/conditions/{C2,C2R}.yaml`) under `retrieval:`:
 
 ```yaml
 retrieval:
@@ -268,7 +267,7 @@ block in a condition YAML still gives you the standard pipeline.
 
 ## 9. Empirical justification (why this design)
 
-Pulled from `docs/sweep_reports/hard30_retrieve_queries.md` —
+From an internal sweep report —
 analysis of 661 real `retrieve()` queries from prior C2 episodes:
 
 | Intent class | Fraction of queries |

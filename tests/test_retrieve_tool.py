@@ -294,7 +294,7 @@ class TestGating:
 
 
 class TestEnvWiring:
-    @pytest.mark.parametrize("condition", ["C2", "C3", "C4", "C-Full"])
+    @pytest.mark.parametrize("condition", ["C2", "C2R"])
     def test_retrieve_is_registered_when_enable_retrieve_true(
         self, condition: str
     ) -> None:

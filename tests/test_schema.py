@@ -219,6 +219,20 @@ class TestAgentStep:
 # ──────────────────────────────────────────────────────────────────────────────
 
 class TestSchemaIntegration:
+    @staticmethod
+    def _register_validation_tool(env):
+        # Validation tests should not depend on a retired production lookup tool.
+        from surgagent.toolbox.base import BaseTool, ToolResult
+
+        class LookupFixture(BaseTool):
+            name = "lookup"
+            parameters = [ParameterSchema(name="keyword", type="string", required=True)]
+
+            def execute(self, keyword):
+                return ToolResult(output=keyword)
+
+        env.toolbox.register(LookupFixture())
+
     def test_toolbox_schemas_returns_tool_schemas(self):
         import sys, os
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -228,7 +242,7 @@ class TestSchemaIntegration:
         schemas = env.toolbox.schemas()
         assert all(isinstance(s, ToolSchema) for s in schemas)
         names = [s.name for s in schemas]
-        assert "lookup" in names and "submit" in names
+        assert "perceive" in names and "submit" in names
         env.close()
 
     def test_step_engine_rejects_wrong_type(self):
@@ -238,10 +252,12 @@ class TestSchemaIntegration:
         import surgagent
         env = surgagent.make("SurgAgentGym/SurgAgentGymEnv-v0")
         env.reset()
+        self._register_validation_tool(env)
         # keyword should be a string, pass an int → validation error
         obs, reward, terminated, truncated, info = env.step("lookup", keyword=999)
         assert info["tool_success"] is False
         assert len(info["validation_errors"]) > 0
+        assert any("keyword" in error for error in info["validation_errors"])
         env.close()
 
     def test_step_engine_warns_on_extra_param(self):
@@ -251,6 +267,7 @@ class TestSchemaIntegration:
         import surgagent
         env = surgagent.make("SurgAgentGym/SurgAgentGymEnv-v0")
         env.reset()
+        self._register_validation_tool(env)
         obs, reward, terminated, truncated, info = env.step(
             "lookup", keyword="trocar", undeclared_param="x"
         )

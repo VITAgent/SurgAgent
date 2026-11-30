@@ -15,8 +15,8 @@ When in doubt, prefer these names over informal alternatives.
 | **truncated** | Episode ended because `step_count >= max_steps` without the agent terminating. |
 | **trajectory** | The ordered sequence of `StepRecord` objects within an `EpisodeRecord`. Equivalent to `episode.steps`. |
 | **observation** (`obs`) | The dict returned by `reset()` and `step()`. Fields are declared in `ObservationSchema`. Always contains the five base fields plus any domain-specific extras. |
-| **action** | The string name of the tool the agent wants to call (e.g., `"lookup"`, `"submit"`). One of the two parts of an `ActionCall`. |
-| **params** | The dict of keyword arguments accompanying an action (e.g., `{"keyword": "cholecystectomy"}`). The other part of an `ActionCall`. |
+| **action** | The string name of the tool the agent wants to call (e.g., `"perceive"`, `"retrieve"`, `"submit"`). One of the two parts of an `ActionCall`. |
+| **params** | The dict of keyword arguments accompanying an action (e.g., `{"query": "critical view of safety criteria", "source_type": "guideline"}`). The other part of an `ActionCall`. |
 | **chat history** | The list of `{"role": ..., "content": ...}` messages held in `Chat`. Included as `obs["chat_messages"]` on every step. |
 
 ---

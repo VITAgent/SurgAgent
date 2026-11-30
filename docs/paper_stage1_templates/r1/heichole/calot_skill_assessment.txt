@@ -1,0 +1,8 @@
+This task is surgical skill assessment over the provided Calot triangle dissection temporal interval from {surgery_type}. Assess the entire interval on the following five criteria, using an integer from 1 to 5 for each:
+- depth_perception: judgment of spatial relationships and distances
+- bimanual_dexterity: coordination of both hands and instruments
+- efficiency: economy and fluency of motion and workflow
+- tissue_handling: care and appropriateness when manipulating tissue
+- case_difficulty: overall technical difficulty of the case or interval
+
+Use exactly these score keys: depth_perception, bimanual_dexterity, efficiency, tissue_handling, case_difficulty. Each value must be an integer from 1 to 5. Assign each score independently from the current interval; any example numbers shown elsewhere are illustrative only and should not be copied. Do not add a total score, explanations, markdown, or extra keys.

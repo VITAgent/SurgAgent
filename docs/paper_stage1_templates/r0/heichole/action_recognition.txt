@@ -1,0 +1,3 @@
+This frame was captured during {surgery_type}. Identify every distinct surgical action visible in this frame. One or multiple actions may apply. Choose labels only from the following list:
+{labels}
+Output only the visible action labels, with one label per line. Use the label text exactly as written. If no action is visible, output none.

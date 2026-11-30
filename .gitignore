@@ -1,69 +1,49 @@
-# Python
+.DS_Store
+.venv/
 __pycache__/
 *.py[cod]
-*.egg-info/
-dist/
-build/
-.eggs/
-*.egg
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Testing / coverage
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .coverage
 htmlcov/
-
-# Type checking
-.mypy_cache/
-
-# Linting
-.ruff_cache/
-CLAUDE.md
-# Data (mount via Docker volume or local symlink)
-data/
-videos/
-images/
-raw_data/
-
-# Results
-results/
-results_debug/
-eval_results/
-eval_results_debug/
-eval_results_hard/
-logs/
-paper/tables/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Runtime artifacts (perceive overlay images, generated during tool-calling runs)
-tmp/
-
-# Secrets / environment files
+*.egg-info/
+build/
+dist/
 .env
-*.env
-# KB pipeline local data (large JSON catalogues, CSVs, notebooks)
-kb_source_collection/kb_pipeline/discovery/
-kb_source_collection/kb_pipeline/sources/
-kb_source_collection/kb_pipeline/test.ipynb
-
-# Ad-hoc data / scratch
-test_data_v1/
-test_data/
+.env.*
+!.env.example
+.cache/
+data/local/
+data/downloads/
 raw_data/
-data_lookup/
-demo_evaluate_output.py
+results*/
+eval_results*/
+outputs/
+logs/
+artifacts/
+*.log
+*.pkl
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.tar
+*.tar.gz
+*.zip
+*.mp4
+*.avi
+*.mov
+surgagent/knowledge_base/data/
+reports/
+camera_ready/
 
-# Retrieve eval analysis files (provided by Han for issue #118 context)
-docs/retrieve_eval/
+# Benchmark data root: only templates, label spaces, the hard-set id list and
+# checksum manifests are tracked. Built task JSONLs and frames stay local.
+data/*/*
+!data/*/templates/
+!data/*/labels/
+!data/manifests/*.jsonl
+!data/splits/*.jsonl
+kb_source_collection/
+tmp/

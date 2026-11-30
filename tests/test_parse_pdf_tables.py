@@ -3,7 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from docling_core.types.doc import BoundingBox, CoordOrigin, TableCell
+import pytest
+
+pytest.importorskip("docling_core", reason="needs the kb-ingest extra")
+
+from docling_core.types.doc import BoundingBox, CoordOrigin, TableCell  # noqa: E402
 
 from surgagent.knowledge_base.ingest.chunk import _heading_anchored_chunks
 from surgagent.knowledge_base.ingest.parse_pdf import (
