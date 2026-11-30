@@ -256,11 +256,7 @@ def infer_source_type(record: dict[str, Any]) -> str:
         infer_source_type as classify_source_type,
     )
 
-    source_id = record.get("source_id")
-    document_type = record.get("document_type")
-    return classify_source_type(
-        source_id, infer_doc_type(source_id, document_type), document_type
-    )
+    return classify_source_type(infer_doc_type(record.get("source_id")))
 
 
 def infer_procedure(record: dict[str, Any]) -> list[str]:

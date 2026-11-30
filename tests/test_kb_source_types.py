@@ -58,6 +58,35 @@ def test_text_source_chunks_are_retrievable(
     assert expected in SOURCE_TYPES
 
 
+@pytest.mark.parametrize(
+    "document_type", ["Clinical practice guideline handbook", "Case-based atlas", ""]
+)
+def test_book_source_type_does_not_depend_on_free_text_metadata(document_type: str) -> None:
+    items = build_items_from_parsed_elements(
+        _elements(),
+        source_id="books",
+        entry_id="entry-1",
+        record={"document_type": document_type, "source_family": "textbook"},
+    )
+
+    assert {item["source_type"] for item in items} == {"textbook"}
+
+
+def test_unknown_source_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown knowledge-base source"):
+        build_items_from_parsed_elements(
+            _elements(),
+            source_id="my_notes",
+            entry_id="entry-1",
+            record={"document_type": "Guideline"},
+        )
+
+
+def test_purge_fallback_rejects_unknown_source() -> None:
+    with pytest.raises(ValueError, match="Unknown knowledge-base source"):
+        infer_source_type({"source_id": "my_notes", "document_type": "Guideline"})
+
+
 def test_open_manual_keeps_its_own_provenance() -> None:
     items = build_items_from_parsed_elements(
         _elements(),

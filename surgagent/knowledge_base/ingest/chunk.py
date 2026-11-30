@@ -98,70 +98,57 @@ DOC_TYPE_ARTICLE = "article"
 DOC_TYPE_CASE = "case"
 DOC_TYPE_OPEN_MANUAL = "open_manual"
 
+# Every text source of SurgWiki and its chunking category. Sources outside
+# this table are rejected instead of being classified from free-text
+# metadata, so a mis-named source cannot silently land in the wrong
+# retrieve() pool.
 _SOURCE_DOC_TYPE: dict[str, str] = {
     "sages_guidelines": DOC_TYPE_GUIDELINE,
     "tg18_guidelines": DOC_TYPE_GUIDELINE,
     "wses_guidelines": DOC_TYPE_GUIDELINE,
-    "aao_guidelines": DOC_TYPE_GUIDELINE,
     "statpearls": DOC_TYPE_ARTICLE,
-    "cholect50_case_library": DOC_TYPE_CASE,
+    "books": DOC_TYPE_TEXTBOOK,
     "open_manual_surgery": DOC_TYPE_OPEN_MANUAL,
+    "cholect50_case_library": DOC_TYPE_CASE,
+}
+
+# The retrieve() source each chunking category belongs to. The Open Manual of
+# Surgery keeps its own chunking strategy but is an operative manual and is
+# retrieved as a textbook, like the other reference texts.
+_DOC_TYPE_SOURCE_TYPE: dict[str, str] = {
+    DOC_TYPE_GUIDELINE: "guideline",
+    DOC_TYPE_TEXTBOOK: "textbook",
+    DOC_TYPE_ARTICLE: "textbook",
+    DOC_TYPE_OPEN_MANUAL: "textbook",
+    DOC_TYPE_CASE: "case_record",
 }
 
 
-def infer_doc_type(source_id: str | None, document_type: str | None = None) -> str:
-    """Classify a source into one of the #80 chunking categories.
+def infer_doc_type(source_id: str | None) -> str:
+    """Return the chunking category of a SurgWiki text source.
 
-    Priority:
-    1. Explicit mapping by ``source_id`` (stable, enumerable).
-    2. ``document_type`` string heuristics (case-insensitive).
-    3. Fallback -> ``"textbook"`` (heading-anchored + paragraph-split).
+    Raises ``ValueError`` for a source that is not part of SurgWiki.
     """
-    if source_id:
-        hit = _SOURCE_DOC_TYPE.get(source_id)
-        if hit:
-            return hit
-        if source_id.endswith("_guidelines"):
-            return DOC_TYPE_GUIDELINE
-
-    dt = (document_type or "").strip().lower()
-    if not dt:
-        return DOC_TYPE_TEXTBOOK
-    if "guideline" in dt or "recommendation" in dt:
-        return DOC_TYPE_GUIDELINE
-    if "statpearls" in dt or "article" in dt or "review" in dt or "imrad" in dt:
-        return DOC_TYPE_ARTICLE
-    if "case" in dt:
-        return DOC_TYPE_CASE
-    if "open manual of surgery" in dt:
-        return DOC_TYPE_OPEN_MANUAL
-    return DOC_TYPE_TEXTBOOK
+    try:
+        return _SOURCE_DOC_TYPE[str(source_id)]
+    except KeyError:
+        raise ValueError(
+            f"Unknown knowledge-base source {source_id!r}; expected one of "
+            f"{sorted(_SOURCE_DOC_TYPE)}."
+        ) from None
 
 
-def infer_source_type(
-    source_id: str | None,
-    doc_type: str,
-    document_type: str | None = None,
-) -> str:
-    """Map a text source to the ``source_type`` that ``retrieve()`` filters on.
+def infer_source_type(doc_type: str) -> str:
+    """Map a chunking category to the ``source_type`` that ``retrieve()`` filters on."""
+    try:
+        return _DOC_TYPE_SOURCE_TYPE[doc_type]
+    except KeyError:
+        raise ValueError(
+            f"Unknown chunking category {doc_type!r}; expected one of "
+            f"{sorted(_DOC_TYPE_SOURCE_TYPE)}."
+        ) from None
 
-    The Open Manual of Surgery keeps its own ``source_id``, ``source_family``
-    and chunking strategy (``doc_type``), but it is an operative manual and is
-    retrieved as a ``textbook``, like the other reference texts.
-    """
-    source = (source_id or "").strip().lower()
-    document = (document_type or "").strip().lower()
-    if source == "open_manual_surgery" or doc_type == DOC_TYPE_OPEN_MANUAL:
-        return "textbook"
-    if doc_type == DOC_TYPE_GUIDELINE or source.endswith("_guidelines"):
-        return "guideline"
-    if doc_type == DOC_TYPE_CASE:
-        return "case_record"
-    if doc_type in {DOC_TYPE_TEXTBOOK, DOC_TYPE_ARTICLE}:
-        return "textbook"
-    if "open manual of surgery" in document:
-        return "textbook"
-    return "guideline"
+
 MIN_CHUNK_TEXT_LENGTH = 80
 _WORD_RE = re.compile(r"\S+")
 # Lookbehind split: keeps the sentence-ending punctuation attached to the
@@ -968,11 +955,11 @@ def build_items_from_parsed_elements(
 ) -> list[dict]:
     """Convert parsed elements plus document metadata into chunk items.
 
-    Routes ``elements`` to a chunking strategy selected by ``doc_type``
-    (derived from ``source_id`` + ``record['document_type']``).
+    Routes ``elements`` to a chunking strategy selected by ``doc_type``,
+    which is fixed per ``source_id`` (unknown sources raise ``ValueError``).
     """
     resolved = _resolve_config(config, target_tokens)
-    doc_type = infer_doc_type(source_id, record.get("document_type"))
+    doc_type = infer_doc_type(source_id)
     strategy = _select_strategy(doc_type)
     raw_chunks = strategy(
         elements,
@@ -990,7 +977,7 @@ def build_items_from_parsed_elements(
             "item_id": item_id,
             "entry_id": entry_id,
             "source_id": source_id,
-            "source_type": infer_source_type(source_id, doc_type, record.get("document_type")),
+            "source_type": infer_source_type(doc_type),
             "source_family": record.get("source_family"),
             "document_type": record.get("document_type"),
             "doc_type": doc_type,
