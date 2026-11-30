@@ -355,16 +355,6 @@ def _resolve_contract(agent_type: str, config: dict):
 
     if contract_name == "openai_structured":
         return OpenAIStructuredContract()
-    if contract_name == "qwen_native":
-        # Native <tool_call> tool calling. The vLLM server must run
-        # --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3.
-        if agent_type != "vllm":
-            raise ValueError(
-                f"Contract '{contract_name}' is only supported with agent 'vllm', "
-                f"got '{agent_type}'."
-            )
-        from surgagent.agents import QwenNativeToolsContract  # noqa: PLC0415
-        return QwenNativeToolsContract()
     if contract_name == "vllm_guided":
         return VLLMGuidedContract(
             backend=config.get("guided_decoding_backend"),
@@ -372,8 +362,8 @@ def _resolve_contract(agent_type: str, config: dict):
 
     raise ValueError(
         f"Unknown contract '{contract_name}'. "
-        "Choose from: openai_structured, vllm_guided, qwen_native, "
-        "qwen_grounding, qwen25_grounding, internvl_grounding, claude_grounding."
+        "Choose from: openai_structured, vllm_guided, qwen_grounding, "
+        "qwen25_grounding, internvl_grounding, claude_grounding."
     )
 
 
@@ -383,16 +373,12 @@ def _normalize_contract_label(agent_type: str, config: dict[str, Any]) -> None:
     # are direct-answer contracts themselves, and downstream eval reads the
     # bbox_convention + smart_resize_factor stamped here to pick the right
     # normalisation path (pixel→[0,1] for 2.5-VL vs /1000 for Qwen3-VL).
-    # qwen_native is in the list for the same reason: it declares the same
-    # native-frame localization attributes (COORD_CONVENTION et al.), so its
-    # bbox_2d submissions need the identical eval-time rewrite.
     _grounding_name = config.get("contract")
     _grounding_registry = {
         "qwen_grounding":     "QwenGroundingContract",
         "qwen25_grounding":   "Qwen25VLGroundingContract",
         "internvl_grounding": "InternVLGroundingContract",
         "claude_grounding":   "AnthropicGroundingContract",
-        "qwen_native":        "QwenNativeToolsContract",
     }
     if _grounding_name in _grounding_registry:
         import surgagent.agents as _agents  # noqa: PLC0415
@@ -539,7 +525,7 @@ def parse_args():
         "--task-source",
         default="downsample",
         choices=["debug", "main", "downsample", "hard"],
-        help="Which task JSONLs to load: main, *_debug, *_downsample, or *_hard",
+        help="Whether to load main task JSONLs, *_debug JSONLs, *_downsample JSONLs, or *_hard JSONLs",
     )
     p.add_argument("--output", default="results/output.jsonl", help="Output JSONL file path")
     p.add_argument("--n-workers", type=int, default=1, help="Parallel workers (requires joblib)")
@@ -551,16 +537,15 @@ def parse_args():
         choices=list(CONDITIONS),
         help=(
             "Condition profile. C0 = no-tool baseline (single-step direct answer); "
-            "C1 = perceive tool only; C2/C4/C-Full = perceive + retrieve over the SurgWiki KB; "
+            "C1 = perceive + submit; C2 = perceive + retrieve + submit (SurgWiki); "
             "C2-Open/C2-Budget1/C2-Budget3/C2-NoCase = retrieval ablations of C2; "
-            "C3 = perceive + web_search (open web, no KB); "
             "C2R = retrieve + submit only (no perceive)."
         ),
     )
     p.add_argument(
         "--visual-config",
         default="V1",
-        choices=["V0", "V1", "V2", "V3"],
+        choices=["V0", "V1"],
         help="Visual backend configuration. V1 is the canonical baseline.",
     )
     p.add_argument(
@@ -586,23 +571,6 @@ def parse_args():
         ),
     )
     p.add_argument("--temperature", type=float, default=None)
-    p.add_argument(
-        "--seed",
-        type=int,
-        default=None,
-        help="Sampling seed forwarded to the model for reproducible multi-seed runs.",
-    )
-    p.add_argument(
-        "--logprobs",
-        action="store_true",
-        help="Capture per-step token logprobs (tau2-uq shape) into the episodic JSONL.",
-    )
-    p.add_argument(
-        "--top-logprobs",
-        type=int,
-        default=20,
-        help="Top-k alternatives per token when --logprobs is set.",
-    )
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument(
         "--max-frames",
@@ -639,7 +607,7 @@ def main():
     agent_type = args.agent or agent_config.get("provider")
     if not agent_type:
         raise ValueError("Agent backend is required. Pass --agent or set 'provider' in --agent-config.")
-
+    
     agent_config["provider"] = agent_type
     agent_config.setdefault("temperature", 0.0)
     agent_config.setdefault("max_tokens", 1024)
@@ -656,11 +624,6 @@ def main():
         agent_config["model"] = args.model
     if args.temperature is not None:
         agent_config["temperature"] = args.temperature
-    if args.seed is not None:
-        agent_config["seed"] = args.seed
-    if args.logprobs:
-        agent_config["capture_logprobs"] = True
-        agent_config["top_logprobs"] = args.top_logprobs
     if args.max_tokens is not None:
         agent_config["max_tokens"] = args.max_tokens
     if args.max_frames is not None:

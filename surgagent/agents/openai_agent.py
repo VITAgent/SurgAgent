@@ -29,7 +29,6 @@ Configuration keys
 from __future__ import annotations
 
 import base64
-import math
 import mimetypes
 import re
 from pathlib import Path
@@ -153,10 +152,7 @@ class OpenAIAgent(BaseAgent):
             )
         if api_mode == "chat":
             return False
-        # ``tools`` stays on chat.completions too: the Responses carrier uses a
-        # different (flat) tool-definition shape and its input mapper cannot
-        # represent assistant tool_calls or tool-result messages.
-        if any(key in extra_kwargs for key in ("response_format", "extra_body", "tools")):
+        if "response_format" in extra_kwargs or "extra_body" in extra_kwargs:
             return False
         return True
 
@@ -165,117 +161,21 @@ class OpenAIAgent(BaseAgent):
         messages: list[dict[str, Any]],
         **extra_kwargs: Any,
     ) -> tuple[LLMResponse, dict[str, int]]:
-        optional_kwargs: dict[str, Any] = {}
-        seed = self.config.get("seed")
-        if seed is not None:
-            # Request-level seed so multi-seed consistency runs are reproducible
-            # and provably distinct across seeds (vLLM/OpenAI both accept it).
-            optional_kwargs["seed"] = seed
-        if self.config.get("capture_logprobs"):
-            optional_kwargs["logprobs"] = True
-            optional_kwargs["top_logprobs"] = int(self.config.get("top_logprobs", 20))
-        # Frequency penalty breaks degenerate whitespace/token loops (e.g. a
-        # Thinking model stalling on whitespace inside the guided-JSON reasoning
-        # field until max_tokens, which truncates the JSON and fails parsing).
-        fp = self.config.get("frequency_penalty")
-        if fp is not None:
-            optional_kwargs["frequency_penalty"] = float(fp)
         response = self._client.chat.completions.create(
             model=self.config.get("model", "gpt-4o"),
             messages=messages,
             temperature=self.config.get("temperature", 0.0),
             max_tokens=self.config.get("max_tokens", 1024),
             **self._prompt_cache_request_kwargs(),
-            **optional_kwargs,
             **extra_kwargs,
         )
         msg = response.choices[0].message
         usage = self._chat_usage(response)
         return LLMResponse(
             content=msg.content,
-            tool_calls=self._serialize_tool_calls(msg.tool_calls),
-            # vLLM extension: populated when the server runs a reasoning parser
-            # (e.g. --reasoning-parser qwen3, which moves a Qwen <think> block
-            # out of the content). Absent on stock OpenAI.
-            reasoning_content=getattr(msg, "reasoning_content", None),
-            # "length" here means the budget cut the output off before the tool
-            # call could be emitted — indistinguishable from a refusal without
-            # this field.
-            finish_reason=getattr(response.choices[0], "finish_reason", None),
-            logprobs=self._extract_chat_logprobs(response),
+            tool_calls=list(msg.tool_calls) if msg.tool_calls else None,
             raw=response,
         ), usage
-
-    @staticmethod
-    def _serialize_tool_calls(tool_calls: Any) -> list[dict[str, Any]] | None:
-        """Normalise SDK tool-call objects to plain dicts.
-
-        The conversation history holding these entries must survive deepcopy
-        and JSON serialization (raw_request logging, batch-loop episode state),
-        so pydantic models are dumped up front.
-        """
-        if not tool_calls:
-            return None
-        serialized: list[dict[str, Any]] = []
-        for call in tool_calls:
-            if isinstance(call, dict):
-                serialized.append(call)
-            elif hasattr(call, "model_dump"):
-                serialized.append(call.model_dump())
-            else:
-                function = getattr(call, "function", None)
-                serialized.append({
-                    "id": getattr(call, "id", None),
-                    "type": getattr(call, "type", "function"),
-                    "function": {
-                        "name": getattr(function, "name", None),
-                        "arguments": getattr(function, "arguments", None),
-                    },
-                })
-        return serialized
-
-    @staticmethod
-    def _extract_chat_logprobs(response: Any) -> list[dict[str, Any]] | None:
-        """Per-token chat logprobs → tau2-uq-artifacts shape, or ``None``.
-
-        Each token row carries the chosen logprob/prob plus the top-k candidate
-        tokens/logprobs, the entropy of the (renormalized) top-k distribution,
-        and the cumulative top-k probability mass — mirroring the field names in
-        ``changdae/tau2-uq-artifacts`` so artifacts are directly comparable.
-        """
-        try:
-            content = response.choices[0].logprobs.content
-        except (AttributeError, IndexError, TypeError):
-            return None
-        if not content:
-            return None
-        out: list[dict[str, Any]] = []
-        for idx, tok in enumerate(content):
-            top = getattr(tok, "top_logprobs", None) or []
-            topk_tokens = [getattr(a, "token", None) for a in top]
-            topk_logprobs = [getattr(a, "logprob", None) for a in top]
-            valid = [lp for lp in topk_logprobs if lp is not None]
-            topk_entropy = None
-            topk_mass = None
-            if valid:
-                probs = [math.exp(lp) for lp in valid]
-                topk_mass = float(sum(probs))
-                norm = topk_mass or 1.0
-                topk_entropy = float(
-                    -sum((p / norm) * math.log(p / norm) for p in probs if p > 0)
-                )
-            chosen_lp = getattr(tok, "logprob", None)
-            out.append({
-                "token_idx": idx,
-                "token": getattr(tok, "token", None),
-                "chosen_logprob": chosen_lp,
-                "chosen_prob": (math.exp(chosen_lp) if chosen_lp is not None else None),
-                "topk_tokens": topk_tokens,
-                "topk_logprobs": topk_logprobs,
-                "topk_entropy": topk_entropy,
-                "topk_mass": topk_mass,
-            })
-        return out
 
     def _call_llm_via_responses(
         self,
@@ -297,24 +197,8 @@ class OpenAIAgent(BaseAgent):
         return LLMResponse(
             content=self._responses_output_text(response),
             tool_calls=self._responses_tool_calls(response),
-            finish_reason=self._responses_finish_reason(response),
             raw=response,
         ), usage
-
-    @staticmethod
-    def _responses_finish_reason(response: Any) -> str | None:
-        """Map the Responses API's incomplete status to a chat finish_reason.
-
-        Responses reports a budget cut-off as
-        ``status="incomplete"`` + ``incomplete_details.reason="max_output_tokens"``
-        rather than chat's ``finish_reason="length"``. Normalise to the chat
-        spelling so contracts only ever check one value.
-        """
-        if getattr(response, "status", None) != "incomplete":
-            return "stop" if getattr(response, "status", None) == "completed" else None
-        details = getattr(response, "incomplete_details", None)
-        reason = getattr(details, "reason", None) if details is not None else None
-        return "length" if reason == "max_output_tokens" else None
 
     def _responses_kwargs(self, extra_kwargs: dict[str, Any]) -> dict[str, Any]:
         """Translate carrier-neutral kwargs into the Responses API shape."""
@@ -468,33 +352,24 @@ class OpenAIAgent(BaseAgent):
         ]
         return calls or None
 
-    def _obs_to_messages(self, obs: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
-        """Encode observations as text or text+image blocks for vision models.
-
-        With a native tool-calling contract, the tool output is emitted as a
-        preceding protocol message (paired to the pending call id) and only the
-        task-tracking scaffold stays in the user text. Images always ride on the
-        user message: the chat tool-result message is text-only.
-        """
-        prefix, include_result = self._native_result_prefix(obs)
+    def _obs_to_messages(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Encode observations as text or text+image blocks for vision models."""
         # if vision is disabled，obs is converted to text-only content, even if it contains images.
-        text = self._obs_to_text(obs, include_tool_result=include_result)
-
+        text = self._obs_to_text(obs)
+        
         # if there are images and vision is enabled, include them as image_url blocks in the content.
-        user: dict[str, Any]
-        image_urls = self._obs_to_image_urls(obs) if self._vision_enabled() else []
+        if not self._vision_enabled():
+            return {"role": "user", "content": text}
+        image_urls = self._obs_to_image_urls(obs)
         if not image_urls:
-            user = {"role": "user", "content": text}
-        else:
-            content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-            content.extend(
-                {"type": "image_url", "image_url": {"url": image_url}}
-                for image_url in image_urls
-            )
-            user = {"role": "user", "content": content}
-        if prefix:
-            return [*prefix, user]
-        return user
+            return {"role": "user", "content": text}
+
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        content.extend(
+            {"type": "image_url", "image_url": {"url": image_url}}
+            for image_url in image_urls
+        )
+        return {"role": "user", "content": content}
 
     def _vision_enabled(self) -> bool:
         """Whether multimodal payloads should be sent for this agent."""
@@ -547,16 +422,7 @@ class OpenAIAgent(BaseAgent):
         return image_urls
 
     def _downsample_media_for_prompt(self, media: Any) -> Any:
-        """Uniformly cap multi-frame prompt media while preserving endpoints.
-
-        The index arithmetic here is load-bearing beyond this method:
-        ``SurgAgentGymEnv._resolve_image_path`` inverts it with the identical
-        formula to turn a ``perceive(frame=k)`` index back into a source frame,
-        and ``run_batch`` propagates ``max_frames`` into the env so the tool
-        advertises ``frame`` over the same range the model was shown. Changing
-        the sampling here without changing that mapping would silently point
-        perceive at different frames than the ones in the prompt.
-        """
+        """Uniformly cap multi-frame prompt media while preserving endpoints."""
         max_frames = self.config.get("max_frames")
         if max_frames is None or not isinstance(media, list) or len(media) <= max_frames:
             return media

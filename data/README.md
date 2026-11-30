@@ -1,20 +1,47 @@
-# Data registry
+# Benchmark data root
 
-`catalog.json` records dataset identity, setting, source and publication status. `manifests/*.jsonl` records each task file's relative path, byte size, record count and SHA-256. No QA content or media is stored here.
+`data/` is the default `--data-path` of every script. Git tracks only what defines the
+benchmark's prompts and splits. Task records and media are built locally from the original
+datasets and stay untracked (see [`../docs/reproduce.md`](../docs/reproduce.md)).
 
-## Inventory and verification
+| Path | Tracked | Contents |
+|---|---|---|
+| `<dataset>/templates/<task>.txt` | yes | Task prompt templates used for Stage II (and part of Stage I; see `docs/known_issues.md`, item 3) |
+| `<dataset>/labels/<task>.txt` | yes | Label spaces substituted into the templates |
+| `splits/surgknowbench_hard_ids.jsonl` | yes | The 952 SurgKnowBench-Hard episode ids (`id`, `dataset`, `task`) |
+| `manifests/paper-{full,hard}.jsonl`, `catalog.json` | yes | SHA-256, byte size and record count of each task file used in the paper |
+| `<dataset>/test/<task>.jsonl` | no | Full test split, written by `scripts/preprocess/` |
+| `<dataset>/test/<task>_hard.jsonl` | no | Hard split, written by `scripts/build_hard_from_ids.py` |
+| `<dataset>/frames/…`, `<dataset>/videos/…` | no | Extracted frames referenced by the records |
 
-```sh
-python tools/data_registry.py list
-python tools/data_registry.py verify --root /path/to/camera_ready
+## Record format
+
+One JSON object per line (illustrative values):
+
+```json
+{"id": "cholect50-tool_detection-test-VID00-000001",
+ "answer": ["grasper", "hook"],
+ "media": [{"kind": "image", "role": "primary", "path": "cholect50/videos/VID00/000001.png",
+            "mime_type": "image/png", "frame_index": 1, "timestamp_sec": 1.0}],
+ "metadata": {"dataset": "cholect50", "task": "tool_detection", "task_level": "L1", "split": "test",
+              "video_id": "VID00", "frame_id": 1, "surgery_type": "laparoscopic cholecystectomy"}}
 ```
 
-To rebuild manifests against the authorized source, run `tools/index_data.py` on that filesystem with the catalog's dataset id and directory, redirecting stdout to a **new** manifest for review. Do not overwrite an existing published version.
+`media[].path` is relative to the data root. Multi-frame tasks (CVS, skill) list several images
+in temporal order. The prompt is built at load time from `templates/<task>.txt`, with
+`{labels}` and `{surgery_type}` filled in.
 
-## Local copies
+## Verifying a local build
 
-Store downloads under ignored `data/local/`, or on external storage. Paths in the manifest are relative to `camera_ready/`. The task JSONL files refer to media outside this archive; downloading the JSONL files alone does not provide the underlying images/videos.
+```sh
+python scripts/build_hard_from_ids.py --data-path data --verify
+python tools/data_registry.py verify --root data
+```
 
-The archive can be read via the team's existing SSH access. `source_root` and `ssh_host` in the catalog are internal provenance, not public download URLs. Source datasets keep their original access and license conditions.
+Both commands compare the local files with the checksums of the paper's task files. A mismatch
+means the records differ from the paper's: for example, a different annotation release, or
+`--align-frames-to-seconds` for PitVis, which intentionally changes the PitVis media
+(`docs/known_issues.md`, item 1).
 
-This catalog starts with the archived full-test and hard-set task definitions. It does not yet index 30 GB of results, all KB contents, or the post-submission data. It is not a complete backup or an assertion that the historical inputs are corrected.
+The catalog and manifests only describe files; they are not a data license. Each source
+dataset keeps its original terms (paper, App. G).

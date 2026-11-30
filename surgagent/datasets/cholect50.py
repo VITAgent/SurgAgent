@@ -405,6 +405,8 @@ def _resolve_frame_path(root: Path, video_name: str, frame_id: int) -> Path:
         # Common layout: annotations under one folder, frames under sibling videos/.
         root.parent / "videos" / video_name / f"{frame_id:06d}.png",
         root.parent / "videos" / video_name / f"frame_{frame_id:06d}.jpg",
+        # cholect50-challenge-val ships labels only; its frames are CholecT50's.
+        root.parent / "cholect50" / "videos" / video_name / f"{frame_id:06d}.png",
     ]
     for p in candidates:
         if p.exists():

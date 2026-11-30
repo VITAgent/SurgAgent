@@ -100,19 +100,6 @@ class ProposalCenter:
 
 @dataclass
 class RawProposal:
-    """One class-agnostic region proposal.
-
-    ``score`` is the backend's own mask-quality estimate (SAM's
-    ``predicted_iou`` / ``stability_score``), i.e. "how cleanly did I cut this
-    boundary" — **not** "is there anything here". It is exposed to the agent as
-    ``mask_confidence`` for that reason: a uniform dark border is one of the
-    easiest things to segment and routinely scores ~0.99.
-
-    ``dark_pixel_fraction`` is the share of pixels in the region that are
-    essentially black, used to drop endoscope letterbox/vignette regions that
-    pass every geometric check. ``None`` when the backend did not measure it.
-    """
-
     proposal_id: str
     score: float
     bbox: ProposalBBox
@@ -120,7 +107,6 @@ class RawProposal:
     area_ratio: float
     center: ProposalCenter
     mask: Any = None
-    dark_pixel_fraction: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_public_dict(
@@ -176,7 +162,7 @@ class RawProposal:
             # trigger in tests / synthetic backends that skip dim reporting.
             return {
                 "proposal_id": self.proposal_id,
-                "mask_confidence": round(float(self.score), PRECISION),
+                "score": round(float(self.score), PRECISION),
                 "bbox": self.bbox.to_dict(),
                 "mask_area": int(self.mask_area),
                 "area_ratio": round(float(self.area_ratio), PRECISION),
@@ -202,7 +188,7 @@ class RawProposal:
 
         common: dict[str, Any] = {
             "proposal_id": self.proposal_id,
-            "mask_confidence": round(float(self.score), PRECISION),
+            "score": round(float(self.score), PRECISION),
             "mask_area": int(self.mask_area),
             "area_ratio": round(float(self.area_ratio), PRECISION),
         }
@@ -272,3 +258,4 @@ class PerceptionBackend(ABC):
     @abstractmethod
     def infer(self, image_path: str | Path) -> RawPerception:
         """Generate raw query-free proposals for an image."""
+

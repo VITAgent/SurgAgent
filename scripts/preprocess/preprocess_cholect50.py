@@ -24,6 +24,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from surgagent.benchmark.base import TaskInstance
 from surgagent.datasets.cholect50 import load_cholect50_tasks
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 TASKS = ["tool_detection", "phase_recognition", "triplet_detection", "tool_localization"]
 SPLITS = ["train", "test"]
 
@@ -66,15 +69,14 @@ def _export_label_spaces(source: Path, output_root: Path, dataset_name: str) -> 
         cat = categories[cat_key]
         labels = [cat[k] for k in sorted(cat.keys(), key=lambda x: int(x) if x.isdigit() else x)]
         out_file = labels_dir / f"{task}.txt"
-        with out_file.open("w", encoding="utf-8") as f:
-            f.write("\n".join(labels))
+        write_unless_exists(out_file, "\n".join(labels))
         print(f"  Wrote {out_file.relative_to(output_root)}: {len(labels)} labels")
 
     # tool_localization: instrument list (same as tool_detection) for aggregated format
     if "instrument" in categories:
         inst_cat = categories["instrument"]
         tool_loc_labels = [inst_cat[k] for k in sorted(inst_cat.keys(), key=lambda x: int(x) if x.isdigit() else x)]
-        (labels_dir / "tool_localization.txt").write_text("\n".join(tool_loc_labels), encoding="utf-8")
+        write_unless_exists(labels_dir / "tool_localization.txt", "\n".join(tool_loc_labels))
         print(f"  Wrote {labels_dir.relative_to(output_root)}/tool_localization.txt: {len(tool_loc_labels)} instruments")
 
     # triplet_detection: export instruments, verbs, targets in one file
@@ -149,12 +151,10 @@ def _export_goal_templates(output_root: Path, dataset_name: str) -> None:
     templates_dir.mkdir(parents=True, exist_ok=True)
 
     for task, tpl in GOAL_TEMPLATES.items():
-        (templates_dir / f"{task}.txt").write_text(tpl, encoding="utf-8")
+        write_unless_exists(templates_dir / f"{task}.txt", tpl)
 
     # triplet_detection: goal + label space + output format
-    (templates_dir / "triplet_detection.txt").write_text(
-        _build_triplet_detection_template(), encoding="utf-8"
-    )
+    write_unless_exists(templates_dir / "triplet_detection.txt", _build_triplet_detection_template())
 
     print(f"  Wrote {templates_dir.relative_to(output_root)}/: templates for all tasks")
 
@@ -216,19 +216,21 @@ def _aggregate_tool_localization_tasks(tasks: list) -> list:
     aggregated: list[TaskInstance] = []
     for (video_id, frame_id), group in groups.items():
         first = group[0]
-        # Each t.answer is {x1, y1, w, h}; add instrument from metadata
+        # Each t.answer is a one-box list [{instrument, x1, y1, w, h}] (older
+        # loader versions returned a bare {x1, y1, w, h} dict); merge all boxes.
         merged_answer = []
         for t in group:
-            if not t.answer or not isinstance(t.answer, dict):
-                continue
-            inst = t.metadata.get("instrument", "")
-            merged_answer.append({
-                "instrument": inst,
-                "x1": t.answer.get("x1"),
-                "y1": t.answer.get("y1"),
-                "w": t.answer.get("w"),
-                "h": t.answer.get("h"),
-            })
+            boxes = t.answer if isinstance(t.answer, list) else [t.answer]
+            for box in boxes:
+                if not box or not isinstance(box, dict):
+                    continue
+                merged_answer.append({
+                    "instrument": box.get("instrument") or t.metadata.get("instrument", ""),
+                    "x1": box.get("x1"),
+                    "y1": box.get("y1"),
+                    "w": box.get("w"),
+                    "h": box.get("h"),
+                })
 
         new_id = f"cholect50-tool_localization-{first.metadata.get('split', 'val')}-{video_id}-{frame_id}"
         ctx = {k: v for k, v in first.data.get("context", {}).items() if k not in _CONTEXT_STRIP_KEYS}
@@ -291,6 +293,10 @@ def _to_minimal_record(payload: dict, source: Path, path_prefix: str | None = No
                 rel = path_val[len(source_str):].lstrip("/")
                 rest = rel.split("/", 1)[1] if path_prefix and "/" in rel else rel
                 item["path"] = f"{prefix}/{rest}"
+            elif Path(path_val).is_absolute() and "/videos/" in path_val:
+                # Frame found outside the task source (tool_localization labels come
+                # from cholect50-challenge-val, frames from cholect50/videos).
+                item["path"] = f"{prefix}/{path_val.split('/videos/', 1)[1]}"
             elif not Path(path_val).is_absolute():
                 item["path"] = f"{prefix}/{path_val}"
         except (ValueError, OSError):
@@ -350,10 +356,9 @@ def main() -> None:
     for split in args.splits:
         for task in args.tasks:
             task_source = _source_for_task(task, source)
+            # Frames of the challenge-val localization video are the CholecT50
+            # frames under cholect50/videos, so the media prefix is shared.
             task_prefix = args.path_prefix
-            if task == "tool_localization" and task_source != source and task_prefix == args.path_prefix:
-                # Use challenge-val relative paths when auto-routed and no split-specific override was set.
-                task_prefix = f"{task_source.name}/videos"
 
             # tool_localization: challenge-val folder handles train/test split internally.
             # Other tasks: merge val into train.

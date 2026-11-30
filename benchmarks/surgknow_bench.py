@@ -32,7 +32,6 @@ from pathlib import Path
 from typing import Any
 
 from benchmarks.evaluator import dispatch_task_metrics
-from benchmarks.metrics import compute_consistency_metrics, compute_uncertainty_metrics
 from benchmarks.grounding_normalization import (
     CLAUDE_PIXEL_RESIZED,
     QWEN_PIXEL_RESIZED,
@@ -244,11 +243,7 @@ def _usage_cost_summary(records: list[Any]) -> dict[str, Any]:
     return summary
 
 
-def _build_by_model_output(
-    rows: list[Any],
-    seed_predictions: dict[str, list[Any]] | None = None,
-    no_tool: bool = False,
-) -> dict[str, Any]:
+def _build_by_model_output(rows: list[Any]) -> dict[str, Any]:
     """``model`` → ``dataset`` → ``tasks[task_name]`` with ``task_level`` + ``metrics``."""
     triple: dict[str, dict[str, dict[str, list[Any]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(list))
@@ -272,15 +267,7 @@ def _build_by_model_output(
                     "n": len(recs),
                 }
                 preds, gts = _raw_prediction_answer_pairs(recs)
-                tm = dict(dispatch_task_metrics(tname, preds, gts))
-                # Agent uncertainty + cross-seed consistency are computed for the
-                # NO-TOOL single-shot setting ONLY. Multi-step tool-calling UQ is a
-                # separate, harder problem (per-step aggregation / attribution) and
-                # is intentionally excluded so the two settings stay fully isolated.
-                # (Also a no-op without captured logprobs / seed rollouts.)
-                if no_tool:
-                    tm.update(compute_uncertainty_metrics(recs))
-                    tm.update(compute_consistency_metrics(recs, seed_predictions, task_name=tname))
+                tm = dispatch_task_metrics(tname, preds, gts)
                 if tm:
                     entry["metrics"] = _compact_task_row(tm)
                 tasks_out[tname] = entry
@@ -555,8 +542,7 @@ class SurgKnowBench(BaseBenchmark):
             selected_jsonl = hard_jsonl_path if hard_jsonl_path.exists() else None
         else:
             raise ValueError(
-                f"Unknown task source '{task_source}'. Choose from: "
-                "main, debug, downsample, hard."
+                f"Unknown task source '{task_source}'. Choose from: main, debug, downsample, hard."
             )
         if selected_jsonl is not None:
             media_base = self.config.extra.get("media_base")
@@ -647,7 +633,6 @@ class SurgKnowBench(BaseBenchmark):
         benchmark_config: dict[str, Any] | None = None,
         agent_config: dict[str, Any] | None = None,
         env_config: dict[str, Any] | None = None,
-        seed_predictions: dict[str, list[Any]] | None = None,
     ) -> dict[str, Any]:
         """Aggregate metrics.
 
@@ -788,8 +773,7 @@ class SurgKnowBench(BaseBenchmark):
                     f"records. diagnostics={grounding_diagnostics}"
                 )
         out = {"overall": _build_overall_coverage(rows)}
-        no_tool = bool(self.config.extra.get("no_tool"))
-        out.update(_build_by_model_output(rows, seed_predictions, no_tool=no_tool))
+        out.update(_build_by_model_output(rows))
         out, normalized_benchmark_config = _normalize_eval_snapshot(out, benchmark_config)
         if episodic_jsonl is not None:
             bench_for_disk = _enrich_benchmark_snapshot_with_computed_metrics(

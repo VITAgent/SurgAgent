@@ -9,20 +9,11 @@ CSV format (no header in some versions; columns below are positional)::
 
     int_video, int_time, int_step, int_instrument1, int_instrument2
 
-- ``int_time``:  the second of the video, one row per second (starting from 0 or 1;
-  we normalise to 0-based)
+- ``int_time``:  frame number (starting from 0 or 1; we normalise to 0-based)
 - ``int_step``:  step ID (-1 = out of patient / not annotated; 1–14 = steps)
 - FPS: 24 fps constant (see video_encoder_details.txt)
 
-Sampling: every row, i.e. 1 Hz; the frame of second s is frame 24 s.
-
-Until 2026-10-18 this read ``int_time`` as a frame number: it kept the rows
-whose second is a multiple of 24 and gave the label of second s to frame s
-(second s / 24), at time s / 24. The tasks were regenerated in June with
-frame = 24 x second, but the knowledge base's case records, built in April
-from that output, paired PitVis labels with frames ~24x earlier
-(scripts/knowledge_base/fix_pitvis_case_records.py).
-
+Sampling: 1 Hz → sample every 24 frames (int_time % 24 == 0).
 Frames are produced by extract_pitvis_frames.py::
 
     {data_root}/pitvis/frames/video_{id:02d}/frame_{f:06d}.jpg
@@ -62,6 +53,9 @@ import csv
 import json
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
 
 TASK = "phase_recognition"
 DATASET_META = "pitvis"
@@ -119,6 +113,17 @@ def main() -> int:
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument(
+        "--align-frames-to-seconds",
+        action="store_true",
+        help=(
+            "Attach each annotation (one row per second of video) to the frame of "
+            "that second (frame = 24 x second). Without this flag the record uses "
+            "frame index = second, which reproduces the paper's SurgKnowBench files "
+            "exactly but shows the frame at second/24 (docs/known_issues.md). Ids, "
+            "labels and the 1-in-24-seconds sampling are identical either way."
+        ),
+    )
     args = parser.parse_args()
 
     data_root = args.data_root.resolve()
@@ -133,13 +138,14 @@ def main() -> int:
     for d in (ds_dir / "labels", ds_dir / "templates", ds_dir / "train", ds_dir / "test"):
         d.mkdir(parents=True, exist_ok=True)
 
-    (ds_dir / "labels" / f"{TASK}.txt").write_text("\n".join(LABEL_LINES) + "\n", encoding="utf-8")
-    (ds_dir / "templates" / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(ds_dir / "labels" / f"{TASK}.txt", "\n".join(LABEL_LINES) + "\n")
+    write_unless_exists(ds_dir / "templates" / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     records: dict[str, list[dict]] = {"train": [], "test": []}
     split_stats: dict[str, dict[str, int]] = {
         split: {
             "unlabeled_or_invalid": 0,
+            "dropped_non_1hz": 0,
             "missing_frame": 0,
             "malformed": 0,
         }
@@ -179,19 +185,26 @@ def main() -> int:
                     stats["unlabeled_or_invalid"] += 1
                     continue
 
+                # Sample at 1 Hz: only frames where int_time % FPS == 0
+                if int_time % FPS != 0:
+                    stats["dropped_non_1hz"] += 1
+                    continue
+
                 answer = STEP_ID_TO_TEXT.get(int_step)
                 if answer is None:
                     stats["unlabeled_or_invalid"] += 1
                     continue
 
-                # int_time is the second; the frame of that second at 24 fps.
-                frame_idx = int_time * FPS
+                # frame_index = normalised int_time (0-based actual frame number)
+                # Paper files: frame index = int_time (the annotation's second),
+                # i.e. the image shown is at second int_time / FPS.
+                frame_idx = int_time * FPS if args.align_frames_to_seconds else int_time
                 rel = f"{DATASET_FOLDER}/frames/video_{vid_id:02d}/frame_{frame_idx:06d}.jpg"
                 if args.require_frames and not (out_root / rel).is_file():
                     stats["missing_frame"] += 1
                     continue
 
-                ts = float(int_time)
+                ts = float(frame_idx) / float(FPS)
                 rec_id = (
                     f"{DATASET_META}-{TASK}-{split}"
                     f"-video{vid_id:02d}-{int_time:06d}"
@@ -216,7 +229,6 @@ def main() -> int:
                         "split": split,
                         "video_id": f"video_{vid_id:02d}",
                         "frame_id": frame_idx,
-                        "second_index": int_time,
                         "surgery_type": SURGERY_TYPE,
                     },
                 }
@@ -234,6 +246,7 @@ def main() -> int:
             f"Wrote {jsonl_path.relative_to(out_root)}: {len(recs)} rows "
             "("
             f"unlabeled_or_invalid: {split_stats[split_name]['unlabeled_or_invalid']}, "
+            f"dropped_non_1hz: {split_stats[split_name]['dropped_non_1hz']}, "
             f"missing_frame: {split_stats[split_name]['missing_frame']}, "
             f"malformed: {split_stats[split_name]['malformed']}"
             ")"

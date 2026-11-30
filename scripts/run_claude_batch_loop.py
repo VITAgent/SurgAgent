@@ -147,8 +147,8 @@ def _claude_client(agent_config: dict[str, Any]):
 
 
 def _artifact_root(output_path: Path) -> Path:
-    # Override-able via BATCH_ARTIFACT_ROOT (e.g. point at $HPCVAULT to keep
-    # round artifacts off Lustre /anvme which has been hitting ENOSPC). The
+    # Override-able via BATCH_ARTIFACT_ROOT (e.g. to keep round artifacts
+    # on a larger filesystem than the results directory). The
     # contract subdir (c2 / c2r / no_tool / ...) is mirrored into the new root
     # so different output dirs do not collide. Suffix preserves the original
     # ".claude_batch_loop" leaf for backward-compatible tooling.

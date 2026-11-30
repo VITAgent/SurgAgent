@@ -1,0 +1,14 @@
+This frame was captured during {surgery_type}. Exactly one surgical instrument is visible in this frame. Identify it and provide its bounding box.
+
+Choose the instrument label from the following list (use the label text exactly as written):
+{labels}
+
+Respond with a JSON list containing exactly one item:
+  [{"instrument": "<label>", "x1": <0-1>, "y1": <0-1>, "w": <0-1>, "h": <0-1>}]
+
+Coordinates:
+- x1, y1: the top-left corner of the box (normalized to [0, 1] relative to image width and height).
+- w, h: the box width and height (also normalized to [0, 1]).
+
+
+Infer coordinates from the current image; any example numbers shown elsewhere are illustrative only and should not be copied. Output ONLY the JSON list, no additional text or explanation.

@@ -1,0 +1,8 @@
+This frame was captured during {surgery_type}. Identify every distinct surgical instrument type visible in this frame. Multiple visible instances may belong to the same type, but list each visible type only once. Choose labels only from the following list:
+{labels}
+Use the label text exactly as written.
+
+Respond with a JSON array of label strings, for example:
+  ["bipolar forceps", "prograsp forceps"]
+
+If you are uncertain, pick the single most likely instrument from the label list above. Do not write the word `"none"` or any other placeholder.

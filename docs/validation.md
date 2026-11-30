@@ -1,10 +1,28 @@
-# Bootstrap validation — 2026-11-05
+# Release validation
 
-- Python 3.12.12 on macOS: 153 tests passed in the CI CPU subset.
-- Package build succeeded. A fresh environment installed the wheel, independently of the editable source checkout.
-- Both installed CLI help commands succeeded from a directory outside the repository.
-- The installed wheel loaded its packaged C1/V0 configuration and completed a synthetic submit episode with reward 1.0.
-- Data manifests index 19 full-test JSONL files (376,602 records) and 17 hard-set JSONL files (952 records), with SHA-256 hashes and byte counts generated read-only on the source server. No task contents or media were transferred.
-- Repository checks validated manifest totals, source provenance, tracked-file sizes and high-confidence credential patterns. Such pattern checks are not an exhaustive security audit.
+## Automated (CI, every push)
 
-The CI workflow repeats the CPU subset, metadata validation, wheel build and installed entry-point checks on Ubuntu. The complete original test suite, real model APIs, GPU perception, full KB ingestion and paper experiment reproduction have not been certified by these checks.
+`.github/workflows/ci.yml` runs on Python 3.12 with the minimal install
+(`pip install -e '.[openai,toolbox]'`):
+
+- `tools/validate_repo.py`: catalog and manifest totals, provenance record, tracked-file
+  hygiene (no credentials, `.env` files, large files or local data);
+- the full test suite; tests that need optional extras or built task data skip with a reason;
+- a syntax check of `scripts/reproduce/*.sh`;
+- a wheel build, then the installed CLIs and environment run from outside the checkout.
+
+Local results on 2026-11-30: 661 passed, 59 skipped with the minimal install (Python 3.12);
+699 passed, 45 skipped, 1 expected failure in the environment used for the paper runs
+(Python 3.10 with the `kb` and `vllm` extras).
+
+## Against the paper's archived inputs and outputs (manual, 2026-11-30)
+
+These checks need the authors' archive of the paper runs and the original datasets. The
+results are summarized in [`known_issues.md`](known_issues.md), item 9:
+
+- Stage II requests rendered by this code against the logged requests, with a mock
+  OpenAI-compatible server;
+- every metric file re-scored from the saved outputs;
+- the paper tables regenerated from the metric files;
+- SurgKnowBench-Hard rebuilt from the released ids and checked against the SHA-256 manifest;
+- dataset builders re-run where the raw annotations were available.

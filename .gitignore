@@ -37,3 +37,13 @@ artifacts/
 surgagent/knowledge_base/data/
 reports/
 camera_ready/
+
+# Benchmark data root: only templates, label spaces, the hard-set id list and
+# checksum manifests are tracked. Built task JSONLs and frames stay local.
+data/*/*
+!data/*/templates/
+!data/*/labels/
+!data/manifests/*.jsonl
+!data/splits/*.jsonl
+kb_source_collection/
+tmp/

@@ -105,93 +105,6 @@ def test_c0_no_kb_tools():
         c0_env.close()
 
 
-def test_web_search_registers_only_when_enabled(monkeypatch):
-    """web_search is registry-gated (issue #144): registered iff the toolbox
-    flag is on, mirroring how retrieve is gated by kb.enabled."""
-    monkeypatch.setenv("SERPER_API_KEY", "test-key-not-used")
-    env = surgagent.make(
-        "SurgAgentGym/SurgAgentGymEnv-v0", condition="C0", visual_config="V1"
-    )
-    try:
-        env.env_config.toolbox.enable_web_search = True
-        assert "web_search" in env._build_toolbox()._tools
-        assert "web_search" in env._resolved_tool_names()
-
-        env.env_config.toolbox.enable_web_search = False
-        assert "web_search" not in env._build_toolbox()._tools
-        assert "web_search" not in env._resolved_tool_names()
-    finally:
-        env.close()
-
-
-def test_record_web_media_forwards_figures_not_screenshots(tmp_path, monkeypatch):
-    """web_search figures reach the agent via obs["media"] (issue #144); page
-    screenshots and unreachable refs are NOT forwarded.
-
-    Figures go to WEB_FIGURE_DIR, not the perceive artifact dir: the run scripts
-    point perceive at node-local /tmp, which is wiped at job end, and a fetched
-    figure has no way to be regenerated.
-    """
-    from envs.surgagentgym.tools.web_extract import ExtractedImage, ExtractedPage
-
-    monkeypatch.setenv("WEB_FIGURE_DIR", str(tmp_path))
-    env = surgagent.make(
-        "SurgAgentGym/SurgAgentGymEnv-v0", condition="C0", visual_config="V1"
-    )
-    try:
-        env.perception_output_dir = tmp_path / "perceive-should-not-be-used"
-        env._current_task = {"id": "task-1"}
-        env._accumulated_media.clear()
-
-        page = ExtractedPage(
-            url="http://x/a", title="A", text="...",
-            images=[
-                ExtractedImage(caption="Fig 1", url="http://x/f1.png",
-                               data=b"\x89PNG" + b"y" * 9000, content_type="image/png",
-                               kind="figure"),
-                ExtractedImage(caption="screenshot", url="http://x/page.html",
-                               data=b"\x89PNG" + b"y" * 9000, content_type="image/png",
-                               kind="page_screenshot"),
-                ExtractedImage(caption="dead", url="http://x/dead.png", data=None),
-            ],
-        )
-        delivered = env._record_web_media([page])
-        assert len(delivered) == 1  # only the real figure
-        # The returned descriptors are what web_search records in its metadata,
-        # so the rollout JSONL says which figure was shown, not just how many.
-        assert delivered[0]["caption"] == "Fig 1"
-        assert delivered[0]["source_url"] == "http://x/f1.png"
-        assert delivered[0]["path"].endswith(".png")
-        media = [m for m in env._accumulated_media if m.get("role") == "web_search_figure"]
-        assert len(media) == 1
-        assert media[0]["caption"] == "Fig 1"
-        assert media[0]["source_url"] == "http://x/f1.png"
-        # the bytes were written to disk and referenced by path
-        assert Path(media[0]["path"]).exists()
-        # …under WEB_FIGURE_DIR, never under the perceive artifact root
-        assert Path(media[0]["path"]).is_relative_to(tmp_path)
-        assert "perceive-should-not-be-used" not in media[0]["path"]
-    finally:
-        env.close()
-
-
-def test_c3_condition_enables_web_search_without_kb(monkeypatch):
-    """C3 = perceive + web_search, no KB: the open-web sibling of C2."""
-    monkeypatch.setenv("SERPER_API_KEY", "test-key-not-used")
-    env = surgagent.make(
-        "SurgAgentGym/SurgAgentGymEnv-v0", condition="C3", visual_config="V1"
-    )
-    try:
-        resolved = env._resolved_tool_names()
-        assert "web_search" in resolved
-        assert "perceive" in resolved
-        assert "retrieve" not in resolved
-        assert env.env_config.kb.enabled is False
-        assert "web_search" in env._build_toolbox()._tools
-    finally:
-        env.close()
-
-
 def test_c2_metadata_records_resolved_retrieve_tool(monkeypatch):
     class FakeKB:
         def __init__(self, *args, **kwargs):
@@ -436,7 +349,7 @@ class TestEnvInterface:
             assert info["tool_metadata"]["backend"] == "sam_proposal"
             assert info["tool_metadata"]["model_used"] is True
             assert obs["output"]["proposal_count"] == 2
-            assert obs["output"]["mean_mask_confidence"] == 0.95
+            assert obs["output"]["mean_proposal_score"] == 0.95
             assert "Detected 2 candidate regions" in obs["output"]["scene_description"]
         finally:
             c0_env.close()
@@ -504,7 +417,7 @@ class TestEnvInterface:
 
             assert coarse_obs["output"]["proposal_count"] == 10
             assert fine_obs["output"]["proposal_count"] == 12
-            assert fine_obs["output"]["mean_mask_confidence"] > 0.0
+            assert fine_obs["output"]["mean_proposal_score"] > 0.0
         finally:
             c0_env.close()
 

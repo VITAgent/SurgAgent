@@ -213,7 +213,7 @@ The serialised dict form (written to JSONL by `output_path`) contains:
     "trajectory": [
         {
             "step": 0,
-            "action": {"action": "lookup", "params": {"keyword": "..."}},
+            "action": {"action": "perceive", "params": {"frame": "current", "granularity": "coarse"}},
             "direct_answer": None,
             "reward": 0.0,
             "tool_success": True,

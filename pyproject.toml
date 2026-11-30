@@ -5,18 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "surgagent"
 version = "0.1.0"
-description = "An OpenAI Gym-style agentic environment for surgical AI research"
+description = "SurgKnowBench, SurgWiki and SurgAgentGym: benchmarking generalist agents in surgical scene understanding"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "CC-BY-NC-4.0" }
 authors = [
-    { name = "SurgAgentGym Contributors" },
+    { name = "VITAgent" },
 ]
 keywords = ["reinforcement-learning", "LLM", "agents", "surgical-AI", "benchmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
+    "License :: Free for non-commercial use",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -76,15 +76,16 @@ server = [
     "pydantic>=2.0.0",
 ]
 
-# Knowledge base retrieval (Qdrant dense + local BM25). jina-embeddings-v4
-# loads task-specific LoRA adapters through peft; open-clip-torch backs the
-# image encoder of the lightweight in-memory backend (surgknow.KnowledgeBase).
+# Knowledge base retrieval (Qdrant dense + local BM25). open-clip-torch backs
+# the image encoder of the lightweight in-memory backend (surgknow.KnowledgeBase).
 kb = [
     "qdrant-client>=1.12.0",
     "sentence-transformers>=2.2.0",
-    "peft>=0.15.2",
     "rank-bm25>=0.2.2",
     "open-clip-torch>=2.20.0,<3.0",
+    # jina-embeddings-v4 (the SurgWiki query encoder) loads with trust_remote_code
+    # and imports peft.
+    "peft>=0.17",
 ]
 
 # KB ingest pipeline. PDFs are parsed by a MinerU server

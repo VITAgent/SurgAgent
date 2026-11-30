@@ -8,7 +8,6 @@ from surgagent.agents.structured_output.qwen_grounding import (
     Qwen25VLGroundingContract,
     QwenGroundingContract,
 )
-from surgagent.agents.structured_output.qwen_native import QwenNativeToolsContract
 from surgagent.agents.structured_output.vllm import VLLMDirectAnswerContract, VLLMGuidedContract
 
 __all__ = [
@@ -24,7 +23,6 @@ __all__ = [
     "InternVLGroundingContract",
     "Qwen25VLGroundingContract",
     "QwenGroundingContract",
-    "QwenNativeToolsContract",
     "VLLMDirectAnswerContract",
     "VLLMGuidedContract",
 ]

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from scripts import ingest_legacy_kb, rebuild_kb
+import pytest
+
+pytest.importorskip("bs4")  # rebuild_kb imports the staged pipeline (kb-ingest extra)
+
+from scripts import ingest_legacy_kb, rebuild_kb  # noqa: E402
 
 
 def test_rebuild_defaults_match_the_paper_configuration() -> None:

@@ -44,6 +44,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 TASK = "phase_recognition"
 TRAIN_SPLIT = "train"
 TEST_SPLIT = "test"
@@ -200,8 +203,8 @@ def main() -> int:
     for d in (labels_dir, tmpl_dir, train_dir, test_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    (labels_dir / f"{TASK}.txt").write_text("\n".join(LABEL_LINES) + "\n", encoding="utf-8")
-    (tmpl_dir / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(labels_dir / f"{TASK}.txt", "\n".join(LABEL_LINES) + "\n")
+    write_unless_exists(tmpl_dir / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     vid_list = sorted(videos.keys())
     if args.max_videos is not None:

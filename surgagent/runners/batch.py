@@ -394,7 +394,6 @@ class BatchRunner:
                     raw_response=response.raw,
                     error=response.error,
                     tool_metadata=self._json_safe(tool_metadata),
-                    finish_reason=response.finish_reason,
                 ))
                 break
 
@@ -431,8 +430,6 @@ class BatchRunner:
                 raw_response=response.raw,
                 tool_error=tool_error,
                 tool_metadata=self._json_safe(dict(info.get("tool_metadata") or {})),
-                logprobs=response.logprobs,
-                finish_reason=response.finish_reason,
             ))
 
             if terminated or truncated:
@@ -578,14 +575,7 @@ class BatchRunner:
         step_records = [
             StepRecord(
                 step=int(step.get("step", idx)),
-                action=(
-                    ActionCall(
-                        action=str(step["action"].get("action", "")),
-                        params=dict(step["action"].get("params", {}) or {}),
-                    )
-                    if isinstance(step.get("action"), dict)
-                    else None
-                ),
+                action=None,
                 observation={},
                 reward=float(step.get("reward", 0.0)),
                 terminated=bool(step.get("terminated", False)),
@@ -599,8 +589,6 @@ class BatchRunner:
                 error=str(step.get("error", "")),
                 tool_error=str(step.get("tool_error", "")),
                 tool_metadata=dict(step.get("tool_metadata", {}) or {}),
-                logprobs=step.get("token_logprobs"),
-                finish_reason=step.get("finish_reason"),
                 validation=ValidationResult(
                     errors=list(step.get("validation_errors", [])),
                     warnings=list(step.get("validation_warnings", [])),

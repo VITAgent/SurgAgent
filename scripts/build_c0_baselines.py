@@ -70,6 +70,8 @@ TASK_DATASETS: dict[str, list[str]] = {
     "action_recognition":          ["heichole"],
     "cvs_assessment":              ["cholec80-CVS"],
     "skill_assessment":            ["heichole"],
+    "calot_skill_assessment":      ["heichole"],
+    "dissection_skill_assessment": ["heichole"],
 }
 
 
