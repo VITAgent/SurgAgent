@@ -248,7 +248,7 @@ the agent *which* rule fired, *current usage*, and *what to do next*.
 ## 8. Configuration knobs
 
 Lives in each retrieve-enabled condition YAML
-(`configs/conditions/{C2,C4,C-Full}.yaml`) under `retrieval:`:
+(`configs/conditions/{C2,C3,C4,C-Full}.yaml`) under `retrieval:`:
 
 ```yaml
 retrieval:

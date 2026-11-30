@@ -5,7 +5,6 @@ See docs/data_format.md for details.
 """
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -139,52 +138,20 @@ def load_tasks_from_jsonl(
 
 
 def _wants_interval_media_expansion(source: dict[str, Any]) -> bool:
-    """Whether a dict opts in to expanding endpoint-only ``media``.
-
-    Accepts the per-second forms (``True`` / ``"1hz"`` / ``"second_grid"`` / …)
-    **and** the sub-second ``"<N>fps"`` form (e.g. ``"8fps"``) used by short-clip
-    tasks such as action recognition, where a per-second grid is too coarse to
-    resolve sub-second motion.
-    """
+    """Whether a dict opts in to expanding endpoint-only ``media`` to all 1 Hz frames."""
     v = source.get(EXPAND_INTERVAL_MEDIA_KEY)
     if v is True:
         return True
-    if isinstance(v, str):
-        lv = v.lower()
-        if lv in ("1hz", "second_grid", "seconds", "true", "yes", "1"):
-            return True
-        if re.fullmatch(r"\d+fps", lv):
-            return True
+    if isinstance(v, str) and v.lower() in ("1hz", "second_grid", "seconds", "true", "yes", "1"):
+        return True
     return False
 
 
-def _interval_expansion_rate(source: dict[str, Any]) -> int | None:
-    """Sub-second sampling rate ``N`` when ``expand_interval_media`` is ``"<N>fps"``.
-
-    Returns a positive int for the ``"<N>fps"`` form (e.g. ``8`` for ``"8fps"``),
-    signalling the caller to build a sub-second frame grid. Returns ``None`` for
-    the per-second modes (``True`` / ``"1hz"`` / …), meaning expand at 1 Hz.
-    """
-    v = source.get(EXPAND_INTERVAL_MEDIA_KEY)
-    if isinstance(v, str):
-        m = re.fullmatch(r"(\d+)fps", v.lower())
-        if m:
-            n = int(m.group(1))
-            return n if n > 0 else None
-    return None
-
-
 def _expand_interval_media_if_needed(record: dict[str, Any], metadata: dict[str, Any] | None = None) -> None:
-    """Expand compact ``media`` (1–2 endpoints) to a frame grid over the interval.
+    """Expand compact ``media`` (1–2 endpoints) to every second in the annotated interval.
 
-    **Opt-in:** set ``expand_interval_media`` in either ``metadata`` or ``context``
-    (metadata takes precedence):
-
-    * ``True`` / ``"1hz"`` / ``"second_grid"`` → one frame per second (1 Hz).
-    * ``"<N>fps"`` (e.g. ``"8fps"``) → sub-second grid stepping in frame-index
-      space by ``round(video_fps / N)``, anchored on the endpoint ``frame_index``
-      values so fractional bounds (e.g. 1.8 s) are not truncated. Used by
-      short-clip tasks where 1 Hz is too coarse (e.g. action recognition).
+    **Opt-in:** set ``expand_interval_media`` to ``True`` or ``"1hz"`` in either
+    ``metadata`` or ``context`` (metadata takes precedence).
 
     **Required fields:** ``interval_start_sec``, ``interval_end_sec``. Optional:
     ``video_fps`` (default 25), ``interval_media_basename`` (default ``frame_{stem:06d}.jpg``
@@ -212,47 +179,22 @@ def _expand_interval_media_if_needed(record: dict[str, Any], metadata: dict[str,
     if not isinstance(first, dict) or not first.get("path"):
         return
 
+    t0 = int(src["interval_start_sec"])
+    t1 = int(src["interval_end_sec"])
+    if t1 < t0:
+        t0, t1 = t1, t0
     fps = int(src.get("video_fps") or 25)
     fps = max(1, fps)
-    rate = _interval_expansion_rate(src)
+    mid = (t0 + t1) // 2
 
     parent = Path(str(first["path"]).replace("\\", "/")).parent.as_posix()
     mime = str(first.get("mime_type") or "image/jpeg")
     kind = str(first.get("kind") or "image")
     basename_tpl = str(src.get("interval_media_basename") or "frame_{stem:06d}.jpg")
 
-    # Build (frame_index, second_index, timestamp_sec) for each expanded frame.
-    if rate is None:
-        # Per-second (1 Hz) grid — original behaviour, unchanged.
-        t0 = int(src["interval_start_sec"])
-        t1 = int(src["interval_end_sec"])
-        if t1 < t0:
-            t0, t1 = t1, t0
-        stems = [(s * fps, s, float(s)) for s in range(t0, t1 + 1)]
-    else:
-        # Sub-second "<N>fps" grid. Step in frame-index space so fractional
-        # interval bounds (e.g. 1.8 s) are honoured instead of truncated by
-        # int(); anchor on the stored endpoint frame indices as the span.
-        i0 = first.get("frame_index")
-        last = media[-1] if isinstance(media[-1], dict) else {}
-        i1 = last.get("frame_index")
-        if i0 is None:
-            i0 = round(float(src["interval_start_sec"]) * fps)
-        if i1 is None:
-            i1 = round(float(src["interval_end_sec"]) * fps)
-        i0, i1 = int(i0), int(i1)
-        if i1 < i0:
-            i0, i1 = i1, i0
-        step = max(1, round(fps / rate))
-        frame_idxs = list(range(i0, i1 + 1, step))
-        if not frame_idxs or frame_idxs[-1] != i1:
-            frame_idxs.append(i1)
-        stems = [(fi, fi // fps, fi / fps) for fi in frame_idxs]
-
-    n = len(stems)
-    mid_pos = (n - 1) // 2
     out: list[dict[str, Any]] = []
-    for idx, (stem, sec_idx, ts) in enumerate(stems):
+    for idx, s in enumerate(range(t0, t1 + 1)):
+        stem = s * fps
         try:
             filename = basename_tpl.format(stem=stem)
         except (KeyError, ValueError):
@@ -260,9 +202,11 @@ def _expand_interval_media_if_needed(record: dict[str, Any], metadata: dict[str,
         rel_path = f"{parent}/{filename}"
         if idx == 0:
             role = "primary"
-        elif idx == n - 1 and n > 1:
+        elif s == t1 and t1 != t0:
             role = "interval_end"
-        elif idx == mid_pos:
+        elif s == t0:
+            role = "interval_start"
+        elif s == mid:
             role = "interval_mid"
         else:
             role = "interval_support"
@@ -272,9 +216,9 @@ def _expand_interval_media_if_needed(record: dict[str, Any], metadata: dict[str,
                 "role": role,
                 "path": rel_path,
                 "mime_type": mime,
-                "frame_index": int(stem),
-                "second_index": int(sec_idx),
-                "timestamp_sec": float(ts),
+                "frame_index": stem,
+                "second_index": s,
+                "timestamp_sec": float(s),
             }
         )
     record["media"] = out

@@ -22,13 +22,6 @@ FINE_MIN_AREA_RATIO = 0.0005
 SMALL_AREA_RATIO = 0.01
 LARGE_AREA_RATIO = 0.05
 EDGE_TOLERANCE_PX = 2.0
-# Reject regions that are this black or blacker. SAM scores mask *quality*, so
-# the endoscope's letterbox border — large, crisp, unambiguous — comes back at
-# ~0.99 while containing nothing: 24 of 343 proposals in the C1/C3 sweep were
-# >=90% black, every one of them scoring 0.96-0.99. The distribution is
-# bimodal (14% of proposals are >=50% black, 8.5% are >=70%, 7.0% are >=90%),
-# so anywhere in 0.7-0.9 separates the two modes cleanly.
-DARK_PIXEL_FRACTION_MAX = 0.7
 
 # ─── SoM-style overlay rendering parameters ─────────────────────────────
 # Reference: Yang et al. (2023) "Set-of-Mark Prompting Unleashes
@@ -75,25 +68,27 @@ def filter_proposals(raw: RawPerception, granularity: str) -> list[RawProposal]:
             key=_coarse_sort_key,
             reverse=True,
         )
-        # Rejecting everything is a real answer, not a failure to be papered
-        # over. An earlier version restored the *unfiltered* list here, so a
-        # frame whose every candidate was junk got 100% of that junk back while
-        # a good frame kept only ~55% — the guard vanished exactly when it was
-        # needed most. It also made an empty result structurally impossible
-        # (0/96 calls in the C1/C3 sweep), which is why `perceive` could never
-        # report negative evidence even though `_run_perceive` and the tool
-        # description both already handle `proposal_count == 0`.
+        if not filtered:
+            filtered = sorted(
+                proposals,
+                key=_coarse_sort_key,
+                reverse=True,
+            )
         return filtered[:COARSE_TOP_K]
 
     filtered = [
-        proposal
-        for proposal in proposals
-        if proposal.area_ratio >= FINE_MIN_AREA_RATIO and not _is_mostly_dark(proposal)
+        proposal for proposal in proposals if proposal.area_ratio >= FINE_MIN_AREA_RATIO
     ]
     filtered.sort(
         key=lambda proposal: (proposal.score, proposal.area_ratio),
         reverse=True,
     )
+    if not filtered:
+        filtered = sorted(
+            proposals,
+            key=lambda proposal: (proposal.score, proposal.area_ratio),
+            reverse=True,
+        )
     return filtered[:FINE_TOP_K]
 
 
@@ -106,20 +101,7 @@ def _coarse_sort_key(proposal: RawProposal) -> tuple[float, float, float, int]:
     )
 
 
-def _is_mostly_dark(proposal: RawProposal) -> bool:
-    """Whether the region is essentially black — an endoscope border, not content.
-
-    ``None`` means the backend did not measure it (a synthetic backend, a
-    non-image source), and is treated as "not dark": this filters on evidence,
-    it does not reject for lack of it.
-    """
-    fraction = proposal.dark_pixel_fraction
-    return fraction is not None and fraction >= DARK_PIXEL_FRACTION_MAX
-
-
 def _keep_for_coarse(*, raw: RawPerception, proposal: RawProposal) -> bool:
-    if _is_mostly_dark(proposal):
-        return False
     if not (COARSE_MIN_AREA_RATIO <= proposal.area_ratio <= COARSE_MAX_AREA_RATIO):
         return False
     if raw.image_width is None or raw.image_height is None:
@@ -152,17 +134,18 @@ def _keep_for_coarse(*, raw: RawPerception, proposal: RawProposal) -> bool:
     return True
 
 
-def mean_mask_confidence(proposals: list[RawProposal]) -> float:
+def mean_proposal_score(proposals: list[RawProposal]) -> float:
     if not proposals:
         return 0.0
     return round(mean(proposal.score for proposal in proposals), 4)
 
 
-def build_scene_description(proposals: list[RawProposal]) -> str:
-    """Objective one-line summary of the proposal set: how many, and how big.
-
-    Takes no image dimensions: it makes no spatial claim, so it needs none.
-    """
+def build_scene_description(
+    proposals: list[RawProposal],
+    *,
+    image_width: int | None,
+    image_height: int | None,
+) -> str:
     if not proposals:
         return "No candidate regions were proposed."
 
@@ -170,25 +153,48 @@ def build_scene_description(proposals: list[RawProposal]) -> str:
     large = sum(proposal.area_ratio >= LARGE_AREA_RATIO for proposal in proposals)
     medium = len(proposals) - small - large
 
-    # Counts only — deliberately no spatial claim. This string used to end with
-    # "Highest-score proposals are near <coarse 3x3 cell>", derived from each
-    # region's centroid. That restated what ``bbox``/``center`` already give
-    # exactly, in a lossier form, and it misled in two ways: it re-ranked by raw
-    # ``score`` while the list and the overlay marks are ordered by
-    # score x area_ratio (naming regions other than 1 and 2 on 33 of 76
-    # multi-proposal calls), and a frame-spanning box has its centroid at the
-    # image centre by construction, so it was reported as "near center" —
-    # indistinguishable from a genuinely central small region.
-    #
-    # Locating a marked region in a frame is what the VLM is for, and the JSON
-    # already carries exact coordinates. Any threshold separating "large enough
-    # that its centroid stops meaning anything" from the rest is arbitrary, so
-    # we make no positional claim at all rather than pick one.
-    return (
+    location_labels: list[str] = []
+    for proposal in sorted(proposals, key=lambda item: item.score, reverse=True)[:2]:
+        label = _location_label(
+            proposal=proposal,
+            image_width=image_width,
+            image_height=image_height,
+        )
+        if label and label not in location_labels:
+            location_labels.append(label)
+
+    sentence = (
         f"Detected {len(proposals)} candidate region"
         f"{'' if len(proposals) == 1 else 's'}: "
         f"{small} small, {medium} medium, {large} large."
     )
+    if location_labels:
+        joined = " and ".join(location_labels)
+        sentence += f" Highest-score proposals are near {joined}."
+    return sentence
+
+
+def _location_label(
+    *,
+    proposal: RawProposal,
+    image_width: int | None,
+    image_height: int | None,
+) -> str | None:
+    if not image_width or not image_height:
+        return None
+    x_ratio = proposal.center.x / float(image_width)
+    y_ratio = proposal.center.y / float(image_height)
+
+    horizontal = "left" if x_ratio < (1.0 / 3.0) else "center" if x_ratio < (2.0 / 3.0) else "right"
+    vertical = "upper" if y_ratio < (1.0 / 3.0) else "middle" if y_ratio < (2.0 / 3.0) else "lower"
+
+    if horizontal == "center" and vertical == "middle":
+        return "center"
+    if horizontal == "center":
+        return f"{vertical}-center"
+    if vertical == "middle":
+        return f"center-{horizontal}"
+    return f"{vertical}-{horizontal}"
 
 
 def _find_mark_location(mask: np.ndarray) -> tuple[int, int]:
@@ -323,30 +329,13 @@ class PerceiveTool(BaseTool):
         "regions. Use 'coarse' for a compact summary and 'fine' for denser "
         "proposal coverage. "
         "Output boundary: perceive() returns geometric region proposals only "
-        "— bbox, mask, area_ratio, mask_confidence, a numeric proposal_id. It "
-        "does NOT return semantic labels (no instrument / verb / target / "
-        "anatomy / phase names). To identify what each numbered region is, "
-        "interpret the overlay and original frame visually yourself; calling "
-        "perceive again will not yield labels. "
-        "mask_confidence is the segmentation model's estimate of how cleanly "
-        "it cut this region's boundary. It does NOT indicate that the region "
-        "is relevant, important, or contains anything of interest: a large "
-        "uniform area with a crisp edge scores near 1.0 whether it holds an "
-        "instrument or nothing at all. Judge regions by what you can see in "
-        "them, not by mask_confidence. "
-        "When to call it: perceive re-proposes regions over a whole frame, and "
-        "'fine' returns more and smaller candidates than 'coarse', so it helps "
-        "when you suspect there is structure in a frame you have not resolved "
-        "yet. It does not close a knowledge gap: if what you are missing is "
-        "what a structure is called, which phase a procedure is in, or what a "
-        "criterion requires, perceive returns geometry that cannot answer "
-        "that, and calling it will leave you inventing meanings for unlabelled "
-        "boxes. Look the fact up instead, or answer from what you know. If "
-        "the frames in front of you already answer the question, submit — "
-        "perceive is optional, and submitting without ever calling it is a "
-        "correct trajectory, not a shortcut. Call it again only when the "
-        "previous result left a specific question open that a different frame "
-        "or granularity would answer. "
+        "— bbox, mask, area_ratio, score, a numeric proposal_id. It does "
+        "NOT return semantic labels (no instrument / verb / target / anatomy "
+        "/ phase names). To identify what each numbered region is, interpret "
+        "the overlay and original frame visually yourself; calling perceive "
+        "again will not yield labels. In most cases, use perceive once before "
+        "submitting. Use a second perceive call only when the previous "
+        "perceive result is clearly insufficient and finer evidence is needed. "
         "Proposals come from a class-agnostic segmentation backend and can "
         "be wrong or over-inclusive. Treat them as hints, not answers: if "
         "none matches the task constraints, refine the bbox yourself or "
@@ -419,26 +408,23 @@ class PerceiveTool(BaseTool):
         "Step 1: perceive(frame=\"current\", granularity=\"coarse\")\n"
         "Step 2: perceive(frame=\"current\", granularity=\"fine\")\n"
         "Step 3: perceive(frame=\"current\", granularity=\"fine\")\n"
-        "Why bad: step 3 repeats step 2's (frame, granularity), so it returns "
-        "the same proposals and adds no new evidence.\n"
+        "Why bad: after step 2 you have already used 2 of 2 perceive calls — "
+        "the 3rd call exceeds the hard 2-perceive budget and perceive will be "
+        "disabled. Use any remaining tools (retrieve if available) or submit "
+        "your best answer. The 3rd call also repeats step 2's "
+        "(frame, granularity), so it adds no new evidence either way.\n"
         "Good example 1:\n"
-        "Step 1: submit(answer=...)\n"
-        "Why good: the frame already answers the question. Calling perceive "
-        "first would not have changed the answer, so it was not worth a step. "
-        "Submitting straight away is the right move whenever you can name no "
-        "gap that perceive would close.\n"
-        "Good example 2:\n"
         "Step 1: perceive(frame=\"current\", granularity=\"coarse\")\n"
         "Step 2: submit(answer=...)\n"
-        "Why good: a specific region was unclear, one look resolved it, then "
-        "the agent submitted.\n"
-        "Good example 3:\n"
+        "Why good: the agent gathers evidence once, then submits when the "
+        "evidence is sufficient.\n"
+        "Good example 2:\n"
         "Step 1: perceive(frame=\"current\", granularity=\"coarse\")\n"
         "Step 2: perceive(frame=\"current\", granularity=\"fine\")\n"
         "Step 3: submit(answer=...)\n"
-        "Why good: the coarse pass left a named, still-open question that "
-        "denser proposals could answer. Escalate like this only when you can "
-        "say what the second call is for."
+        "Why good: the agent uses a second perceive call only when finer "
+        "evidence is clearly needed, then submits.\n\n"
+        "HARD BUDGET: call perceive AT MOST 2 times in this task."
     )
 
     # Appended for multi-frame tasks. ``frame`` is an integer index aligned to
@@ -471,32 +457,35 @@ class PerceiveTool(BaseTool):
         "Step 1: perceive(frame=0, granularity=\"coarse\")\n"
         "Step 2: perceive(frame=1, granularity=\"coarse\")\n"
         "Step 3: perceive(frame=2, granularity=\"coarse\")\n"
-        "Why bad: adjacent frames are nearly identical, so this scans without "
-        "asking anything. Sweeping frames in sequence is not evidence "
-        "gathering — go to a frame because you can say what you expect to see "
-        "there.\n"
-        "Bad example 4 — do NOT do this:\n"
-        "Step 1: perceive(frame=N//2, granularity=\"coarse\")\n"
-        "Why bad, if you already knew the answer from the frames in front of "
-        "you: a call made because a tool is available, rather than because "
-        "something is unclear, spends a step and returns geometry you must "
-        "then explain away.\n"
+        "Step 4: perceive(frame=3, granularity=\"coarse\")\n"
+        "Why bad: each call IS on a different frame so each returns real new "
+        "evidence, BUT the 4th call exceeds the hard 3-perceive budget — "
+        "perceive will be disabled. Use any remaining tools (retrieve if "
+        "available) or submit your best answer. Also, adjacent frames are "
+        "nearly identical — prefer sparse sampling (start/mid/end) over "
+        "dense sequential scanning.\n"
         "Good example 1:\n"
-        "Step 1: submit(answer=...)\n"
-        "Why good: the frames already answer the question. When you can name "
-        "no gap that perceive would close, submitting immediately is the "
-        "correct action — not a shortcut.\n"
-        "Good example 2:\n"
         "Step 1: perceive(frame=N//2, granularity=\"coarse\")\n"
         "Step 2: submit(answer=...)\n"
-        "Why good: one specific moment was unclear, one look resolved it.\n"
-        "Good example 3:\n"
+        "Why good: for tasks with a single pivotal moment (e.g. "
+        "cvs_assessment), a single perceive on the middle frame often gives "
+        "enough evidence. Uses 1 of 3 budget.\n"
+        "Good example 2:\n"
         "Step 1: perceive(frame=0, granularity=\"coarse\")\n"
-        "Step 2: perceive(frame=N-1, granularity=\"coarse\")\n"
+        "Step 2: perceive(frame=N//2, granularity=\"coarse\")\n"
+        "Step 3: perceive(frame=N-1, granularity=\"coarse\")\n"
+        "Step 4: submit(answer=...)\n"
+        "Why good: three different frames sampled sparsely across the "
+        "interval (start / mid / end). Uses 3 of 3 budget exactly, then "
+        "submits.\n"
+        "Good example 3:\n"
+        "Step 1: perceive(frame=N//2, granularity=\"coarse\")\n"
+        "Step 2: perceive(frame=N//2, granularity=\"fine\")\n"
         "Step 3: submit(answer=...)\n"
-        "Why good: the question was specifically about what changed between "
-        "the start and the end of the interval, so two frames were needed and "
-        "each was chosen for a reason."
+        "Why good: two DIFFERENT (frame, granularity) pairs on the same "
+        "pivotal frame — coarse gives overview, fine gives denser proposal "
+        "coverage. Each pair is unique. Uses 2 of 3 budget.\n\n"
+        "HARD BUDGET: call perceive AT MOST 3 times in this task."
     )
 
     def __init__(self, env: Any) -> None:
@@ -530,16 +519,6 @@ class PerceiveTool(BaseTool):
         if n_visual <= 0:
             ts.description = self.description + self._SINGLEIMAGE_USAGE_SUFFIX
             return ts
-        # ``n_visual`` is already the model's index space, not the raw window:
-        # ``_visual_frame_total`` returns ``min(env.max_frames, n_media)``, and
-        # ``run_batch`` propagates the agent's ``max_frames`` into the env for
-        # exactly this reason. ``_resolve_image_path`` then maps an index back
-        # to a source frame with the same uniform formula the agent used to
-        # downsample the prompt media, so the two stay in step. Instantiating
-        # the env WITHOUT ``max_frames`` (ad-hoc scripts, some tests) falls back
-        # to the full window and makes this range far larger than the number of
-        # frames a VLM would actually be shown — pass ``max_frames`` when
-        # probing this schema or the indices will not mean what they appear to.
         default_idx = n_visual // 2
         max_idx = max(0, n_visual - 1)
         ts.description = self.description + self._MULTIFRAME_USAGE_SUFFIX

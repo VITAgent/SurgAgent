@@ -1,0 +1,11 @@
+This frame was captured during {surgery_type}. Exactly one surgical instrument is visible in this laparoscopic cholecystectomy frame. Identify it and provide its bounding box.
+
+Output the result as a JSON array containing exactly one item with "bbox_2d" and "label". Use this exact schema:
+
+[{"bbox_2d": [x1, y1, x2, y2], "label": "<instrument_name>"}]
+
+The label must be chosen from:
+{labels}
+
+
+Output ONLY the JSON array, no additional text or explanation.

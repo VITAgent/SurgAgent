@@ -22,27 +22,21 @@ from surgagent.runners.batch import BatchRunner
 
 def _eval_output_paths(episodic_path: Path, output_root: Path | None = None) -> tuple[Path, Path]:
     parts = episodic_path.parts
-    # Map a rollout root to its eval root, preserving the sub-path (v1/<mode>/…).
-    # Most-specific match first so results_debug doesn't get caught by the
-    # generic "results".
-    root_map = [
-        ("results_debug", "eval_results_debug"),
-        ("results", "eval_results"),
-    ]
     if output_root is not None:
-        source_root = next((r for r, _ in root_map if r in parts), "results")
+        source_root = "results_debug" if "results_debug" in parts else "results"
         if source_root in parts:
             idx = parts.index(source_root)
             eval_dir = output_root.joinpath(*parts[idx + 1 : -1])
         else:
             eval_dir = output_root
+    elif "results_debug" in parts:
+        idx = parts.index("results_debug")
+        eval_dir = Path("eval_results_debug").joinpath(*parts[idx + 1 : -1])
+    elif "results" in parts:
+        idx = parts.index("results")
+        eval_dir = Path("eval_results").joinpath(*parts[idx + 1 : -1])
     else:
         eval_dir = Path("eval_results")
-        for src_root, eval_root in root_map:
-            if src_root in parts:
-                idx = parts.index(src_root)
-                eval_dir = Path(eval_root).joinpath(*parts[idx + 1 : -1])
-                break
     eval_dir.mkdir(parents=True, exist_ok=True)
     return (
         eval_dir / f"{episodic_path.stem}_eval.json",
@@ -80,14 +74,18 @@ def _should_skip_default_task(dataset_name: str, task_name: str) -> bool:
         ("tool_detection", "autolaparo"),
         ("tool_detection", "grasp"),
         ("triplet_detection", "cholect50"),
+        ("phase_recognition", "cataract-101"),
         ("phase_recognition", "cholec80"),
         ("phase_recognition", "autolaparo"),
         ("phase_recognition", "grasp"),
+        ("phase_recognition", "heico"),
         ("phase_recognition", "pitvis"),
         ("phase_recognition", "multibypass140"),
         ("cvs_assessment", "cholec80-CVS"),
         ("action_recognition", "heichole"),
         ("skill_assessment", "heichole"),
+        ("calot_skill_assessment", "heichole"),
+        ("dissection_skill_assessment", "heichole"),
     }
 
 
@@ -157,7 +155,7 @@ def _reference_task_ids(args: argparse.Namespace) -> set[str] | None:
             env_kwargs=env_kwargs,
             task_filter=task_filter,
             max_tasks=args.max_tasks,
-            extra={"task_source": args.task_source, "no_tool": bool(args.no_tool)},
+            extra={"task_source": args.task_source},
         )
         benchmark = build_benchmark(args.benchmark, config=benchmark_config)
         for task in benchmark.load_tasks(split=args.split):
@@ -170,13 +168,6 @@ def parse_args():
     p = argparse.ArgumentParser(description="Evaluate an existing SurgAgentGym episodic JSONL")
     p.add_argument("--benchmark", required=True, help="Benchmark class name or import path")
     p.add_argument("--episodic-jsonl", required=True, help="Existing rollout JSONL file to evaluate")
-    p.add_argument(
-        "--seed-jsonl",
-        action="append",
-        default=[],
-        help="Sampled (different-seed) rollout JSONL for cross-seed consistency; "
-             "pass once per seed. Adds the consistency column.",
-    )
     p.add_argument("--data-path", default="data", help="Dataset root path")
     p.add_argument("--dataset", default="", help="Dataset name owned by the benchmark")
     p.add_argument("--task", default="", help="Optional task name filter for benchmark snapshot")
@@ -220,16 +211,6 @@ def parse_args():
     return p.parse_args()
 
 
-def _load_seed_predictions(seed_paths: list[str]) -> dict[str, list]:
-    """Map ``task_id -> [pred_seed1, pred_seed2, ...]`` across seed rollouts."""
-    seed_preds: dict[str, list] = {}
-    for path in seed_paths:
-        for record in BatchRunner._load_existing(Path(path)):
-            md = record.metadata if isinstance(record.metadata, dict) else {}
-            seed_preds.setdefault(str(record.task_id), []).append(md.get("prediction"))
-    return seed_preds
-
-
 def main():
     args = parse_args()
 
@@ -267,7 +248,7 @@ def main():
         env_kwargs=env_kwargs,
         task_filter=task_filter,
         max_tasks=args.max_tasks,
-        extra={"task_source": args.task_source, "no_tool": bool(args.no_tool)},
+        extra={"task_source": args.task_source},
     )
 
     benchmark = build_benchmark(args.benchmark, config=benchmark_config)
@@ -275,12 +256,10 @@ def main():
         split=args.split,
         max_steps=args.max_steps,
     )
-    seed_predictions = _load_seed_predictions(args.seed_jsonl) if args.seed_jsonl else None
     metrics = benchmark.evaluate(
         results,
         episodic_jsonl=episodic_path,
         benchmark_config=benchmark_snapshot,
-        seed_predictions=seed_predictions,
     )
 
     eval_output_root = Path(args.eval_output_root) if args.eval_output_root else None

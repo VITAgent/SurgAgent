@@ -43,39 +43,13 @@ class LLMResponse:
         ``message.content`` — the text or JSON string output.
     tool_calls : list | None
         ``message.tool_calls`` — populated for native function calling only.
-    reasoning_content : str | None
-        ``message.reasoning_content`` — the model's native thinking trace, as
-        separated by a vLLM reasoning parser (e.g. ``--reasoning-parser qwen3``
-        lifting a Qwen ``<think>…</think>`` block out of the content). Being
-        generated before the tool call, it genuinely conditions the action.
-        ``None`` on backends that surface no reasoning channel.
-    finish_reason : str | None
-        ``choices[0].finish_reason`` — why generation stopped. ``"length"``
-        means the output hit ``max_tokens`` and was cut off mid-sentence, which
-        looks identical to a refusal at the ``content``/``tool_calls`` level:
-        both arrive with no tool call. Contracts use it to tell "did not finish"
-        apart from "would not act", so the repair prompt can address the actual
-        failure. ``None`` when the backend does not report it.
-    logprobs : list | None
-        Per-generated-token logprobs in tau2-uq-artifacts shape
-        (``[{"token_idx","token","chosen_logprob","chosen_prob","topk_tokens",
-        "topk_logprobs","topk_entropy","topk_mass"}, ...]``) when requested;
-        ``None`` otherwise.
     raw : Any
         Original response object (useful for debugging; not required).
     """
 
     content: str | None = None
     tool_calls: list[Any] | None = None
-    reasoning_content: str | None = None
-    finish_reason: str | None = None
-    logprobs: list[dict[str, Any]] | None = None
     raw: Any = field(default=None, repr=False)
-
-    @property
-    def truncated(self) -> bool:
-        """Whether generation was cut off by the token budget."""
-        return self.finish_reason == "length"
 
 
 @dataclass
@@ -195,39 +169,53 @@ class StructuredOutputContract(ABC):
         should prepend ``self.cot_preamble()`` to its own body so the agent
         receives this guide regardless of which backend or contract is active.
 
-        Identity / no-domain-expertise framing, the answer constraints, and
-        the gap-typed tool policy all live in
-        :attr:`BaseAgent.DEFAULT_SYSTEM_PROMPT` (always-on, not gated by this
-        flag). This preamble used to add a 4-step numbered plan loop
-        (Decompose → Self-evaluate → Name the gap → Decide); that was removed
-        because a Thinking model decomposes in its native ``<think>`` block and
-        both Anthropic and OpenAI advise against imposing a hand-written
-        numbered plan on a reasoning model — and the model reproduced the
-        scaffold verbatim into its reply, which was rejected as prose. What
-        remains is a single reflect-before-acting nudge, the one piece of
-        guidance a reasoning model still benefits from between tool calls.
+        Identity / no-domain-expertise framing lives in
+        :attr:`BaseAgent.DEFAULT_SYSTEM_PROMPT` (always-on, not gated by
+        this flag). This preamble adds, when enabled:
+
+        1. ``Think step by step`` as umbrella verb.
+        2. A 4-step plan loop (Decompose → Self-evaluate → Name the gap
+           → Solicit it) operationalising the deliberate planning the
+           default prompt's identity framing asks for. The loop's
+           "Decompose" step gives concrete sub-question shapes per task
+           strategy (label-set / rubric / grounding); "Self-evaluate"
+           treats "I think I see X" as insufficient, countering 8B-VLM
+           overconfidence; "Solicit it" anchors tool choice to the
+           specific gap rather than reflexive use.
+
+        Step 4 mentions retrieve even though C0 / C1 have no retrieve
+        tool registered; this is intentionally tolerated — the model
+        also sees the actual ``available_tools`` list in every obs and
+        the contract's xgrammar schema, both of which are
+        condition-aware and override any prompt-side mention.
         """
         if not self._enable_cot_prompt:
             return ""
-        # A Thinking model already decomposes in its native <think> block, and
-        # both Anthropic and OpenAI advise against imposing a hand-written
-        # numbered plan on such a model ("prefer general instructions over
-        # prescriptive steps"; "avoid chain-of-thought prompts … unnecessary").
-        # The goal, the answer constraints, and the gap-typed tool policy live
-        # in the always-on system prompt; this reinforces only the one thing a
-        # reasoning model still benefits from being told — reflect on a tool
-        # result before acting again — without a numbered scaffold that the
-        # model otherwise reproduced verbatim into its reply.
-        # The second sentence this used to carry ("After any tool result,
-        # re-check what is still missing before your next move") is gone: it is
-        # word-for-word the job of the ON EVERY LATER STEP paragraph in
-        # DEFAULT_SYSTEM_PROMPT, and in no-tool mode it is simply false — there
-        # are no tool results. What is left is kept rather than dropped because
-        # this preamble is the ONLY reasoning instruction the direct-answer
-        # (no-tool, C0) path gets: DEFAULT_NO_TOOL_SYSTEM_PROMPT is role-only by
-        # design. Deleting it would silently change the Stage-I leaderboard
-        # setting, not just the agent one.
-        return "Think the problem through fully before answering."
+        return (
+            "Think step by step before each action by working through this "
+            "plan loop:\n\n"
+            "1. Decompose: using general reasoning, list the sub-questions "
+            "you need to answer to complete the task. For a label-set task "
+            "this is one yes/no per candidate label; for a rubric task "
+            "(e.g. CVS) it is one score per criterion; for grounding it "
+            "is one bbox per object in the label space.\n\n"
+            "2. Self-evaluate: for each sub-question, separate what general "
+            "reasoning alone can tell you from what requires domain-specific "
+            "evidence. Treat \"I think I see X\" or \"this looks like X\" "
+            "as insufficient — you do not have the surgical training to "
+            "make that call alone.\n\n"
+            "3. Name the gap: if a sub-question lacks sufficient evidence, "
+            "describe specifically what would close it — a sharper view of "
+            "a particular frame region, a textbook criterion or definition "
+            "you don't already know, an anatomical or procedure-step "
+            "reference, etc.\n\n"
+            "4. Solicit it: pick the tool whose output most efficiently "
+            "fills the largest remaining gap (perceive for visual evidence "
+            "on a specific frame, retrieve for surgical / anatomical / "
+            "procedural knowledge from the knowledge base). If no "
+            "significant gap remains, submit your answer. Prefer tools "
+            "over guessing from the visual evidence alone.\n\n"
+        )
 
     def system_prompt_suffix(self, tools: list[ToolSchema]) -> str:
         """Text appended to the base system prompt.
@@ -262,57 +250,6 @@ class StructuredOutputContract(ABC):
     def repair_prompt(self, error: str) -> str:
         """User message appended after a parse failure to request a retry."""
         return f"Parse error: {error}. Please correct your response."
-
-    # ------------------------------------------------------------------
-    # Conversation assembly
-    #
-    # Text-protocol contracts keep the defaults: the model turn is flattened
-    # to plain text and tool output is rendered into the next user message.
-    # Native tool-calling contracts override these so the exchange keeps the
-    # provider's own shapes (assistant tool_calls, dedicated result messages).
-    # ------------------------------------------------------------------
-
-    def carries_tool_results_natively(self) -> bool:
-        """Whether tool results travel as protocol messages, not user text.
-
-        ``False`` (the default) means the agent renders the last tool output
-        into the next user message. ``True`` means the contract supplies
-        :meth:`tool_result_message` and the agent emits a dedicated result
-        message paired to the call id instead.
-        """
-        return False
-
-    def tool_result_message(self, result_text: str, call_id: str | None) -> dict[str, Any]:
-        """Protocol message returning one tool result to the model.
-
-        Only meaningful when :meth:`carries_tool_results_natively` is ``True``.
-        """
-        raise NotImplementedError(
-            "tool_result_message is only available on native tool-calling contracts."
-        )
-
-    def assistant_message(self, response: LLMResponse) -> dict[str, Any]:
-        """Conversation entry recording the model's turn.
-
-        Default: flatten to a plain-text assistant message. Native
-        tool-calling contracts override this to preserve the provider's
-        tool-call fields, so on later turns the model sees its own calls in
-        the same shape it emitted them.
-        """
-        return {"role": "assistant", "content": response.content or ""}
-
-    def repair_messages(self, response: LLMResponse, error: str) -> list[dict[str, Any]]:
-        """Messages appended after a parse failure to request a retry.
-
-        Default: record the failed turn, then ask for a correction in a user
-        message. Native tool-calling contracts override this because a
-        recorded tool call must be answered by a matching tool-result message
-        before anything else.
-        """
-        return [
-            self.assistant_message(response),
-            {"role": "user", "content": self.repair_prompt(error)},
-        ]
 
     def returns_text_response(self) -> bool:
         """Whether successful parses should be treated as plain-text output."""

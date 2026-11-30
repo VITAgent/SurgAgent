@@ -27,7 +27,6 @@ single direct answer instead of multi-step tool use.
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +54,7 @@ from envs.surgagentgym.tools.perceive import (
     build_scene_description,
     draw_proposal_overlay,
     filter_proposals,
-    mean_mask_confidence,
+    mean_proposal_score,
 )
 from envs.surgagentgym.tools.retrieve import KNOWLEDGE_TYPES, RetrieveTool
 
@@ -234,10 +233,6 @@ def _visual_tool_list(value: Any) -> list[str]:
 @dataclass
 class ToolboxConfig:
     tools: list[str] = field(default_factory=lambda: ["perceive"])
-    # web_search is registry-gated and off by default (issue #144). Per-condition
-    # activation is a later eval decision; flip via the condition YAML's
-    # ``enable_web_search: true``.
-    enable_web_search: bool = False
     # Fully resolved runtime tool names, including tools implied by other
     # config blocks (for example retrieve from kb.enabled) and submit.
     resolved_tools: list[str] = field(default_factory=list)
@@ -576,23 +571,16 @@ class SurgAgentGymEnv(SurgEnv):
         )
         kb_enabled = _bool_from_config(retrieve_raw, key="enable_retrieve")
         visual_tools = _visual_tool_list(self._condition_profile.get("tools"))
-        web_search_enabled = _bool_from_config(
-            self._condition_profile.get("enable_web_search", False),
-            key="enable_web_search",
-        )
         retrieval_block = self._condition_profile.get("retrieval")
         resolved_tools = set(visual_tools)
         if kb_enabled:
             resolved_tools.add("retrieve")
-        if web_search_enabled:
-            resolved_tools.add("web_search")
         resolved_tools.add("submit")
         self.env_config = EnvConfig(
             condition=self.condition,
             visual_config=self.visual_config,
             toolbox=ToolboxConfig(
                 tools=visual_tools,
-                enable_web_search=web_search_enabled,
                 resolved_tools=sorted(resolved_tools),
             ),
             kb=KBConfig(
@@ -606,8 +594,6 @@ class SurgAgentGymEnv(SurgEnv):
         tool_names = set(self.env_config.toolbox.tools)
         if self.env_config.kb.enabled:
             tool_names.add("retrieve")
-        if self.env_config.toolbox.enable_web_search:
-            tool_names.add("web_search")
         tool_names.add("submit")
         return sorted(tool_names)
 
@@ -676,47 +662,9 @@ class SurgAgentGymEnv(SurgEnv):
                     env=self,
                 )
             )
-        if self.env_config.toolbox.enable_web_search:
-            toolbox.register(self._build_web_search_tool())
         toolbox.register(SubmitTool(env=self))
         self._kb = kb
         return toolbox
-
-    def _build_web_search_tool(self):
-        """Construct WebSearchTool with a backend chosen from config/env (issue #144).
-
-        Serper is the default backend (see #135); SearXNG is a config swap.
-        Serper needs SERPER_API_KEY in the environment.
-        """
-        from envs.surgagentgym.tools.web_search import (
-            SearxngBackend,
-            SerperBackend,
-            WebSearchTool,
-        )
-
-        backend_name = str(
-            self._condition_profile.get("web_search_backend", "serper")
-        ).strip().lower()
-        if backend_name == "searxng":
-            base_url = self._condition_profile.get(
-                "searxng_url", "http://localhost:8080"
-            )
-            backend = SearxngBackend(base_url=base_url)
-        elif backend_name == "serper":
-            api_key = os.environ.get("SERPER_API_KEY", "").strip()
-            if not api_key:
-                raise ValueError(
-                    "web_search is enabled with the Serper backend but "
-                    "SERPER_API_KEY is not set. Export SERPER_API_KEY, or set "
-                    "'web_search_backend: searxng' in the condition profile."
-                )
-            backend = SerperBackend(api_key=api_key)
-        else:
-            raise ValueError(
-                f"Unknown web_search_backend {backend_name!r} in the condition "
-                "profile. Expected 'serper' or 'searxng'."
-            )
-        return WebSearchTool(backend=backend, env=self)
 
     def _build_knowledge_base(self) -> SurgKnowKB | None:
         # In remote mode the KB lives inside the container; nothing local needed.
@@ -849,48 +797,11 @@ class SurgAgentGymEnv(SurgEnv):
             obs["artifacts"] = list(self._episode_artifacts)
         return obs
 
-    # Placeholder a task template uses to state how many frames the model is
-    # actually shown. It cannot be filled by the dataloader: the goal is
-    # rendered before interval expansion, and the final count also depends on
-    # the agent's ``max_frames``. The env is the first place that knows it —
-    # and it is the same number ``_visual_frame_total`` advertises as perceive's
-    # ``frame`` range, so prompt and tool schema can never disagree.
-    _FRAME_COUNT_PLACEHOLDER = "{n_frames}"
-
-    def _fill_frame_count(self, goal: str) -> str:
-        """Substitute ``{n_frames}`` with the frames this episode really shows.
-
-        Deliberately the only per-episode slot: absolute position in the
-        procedure is NOT offered. Phase is close to monotone in time, so
-        stating "3 s in" lets a model answer early episodes from a clock prior
-        (one it can even look up with web_search) instead of from the image —
-        the metric would stop separating perception from prior-matching.
-
-        A template that does not use the placeholder is returned untouched. If
-        the count is unknown, the line carrying it is dropped whole rather than
-        shipping a literal ``{n_frames}`` to the model.
-        """
-        if not isinstance(goal, str) or self._FRAME_COUNT_PLACEHOLDER not in goal:
-            return goal
-        n = self._visual_frame_total()
-        if n <= 0:
-            n = len(self._task_media(self._current_task or {}) or [])
-        if n <= 0:
-            kept = [
-                line for line in goal.split("\n")
-                if self._FRAME_COUNT_PLACEHOLDER not in line
-            ]
-            while kept and not kept[-1].strip():
-                kept.pop()
-            return "\n".join(kept)
-        return goal.replace(self._FRAME_COUNT_PLACEHOLDER, str(n))
-
     def _task_observation(self) -> dict[str, Any]:
         task = self._current_task or self._DEFAULT_TASK
         if isinstance(task, dict):
             self._current_task = task
         goal = task.get("goal", "") if isinstance(task, dict) else str(task)
-        goal = self._fill_frame_count(goal)
         obs: dict[str, Any] = {"goal": goal}
         if isinstance(task, dict):
             # Only attach task media on the initial observation (step 0).
@@ -1205,97 +1116,6 @@ class SurgAgentGymEnv(SurgEnv):
                 n_added += 1
         return n_added
 
-    def _web_figure_root(self) -> Path:
-        """Where web_search figures are written — deliberately NOT the perceive dir.
-
-        perceive's artifact root is pointed at node-local ``/tmp`` by the run
-        scripts (Lustre was hitting ENOSPC and overlays are large and numerous),
-        which means it is wiped when the job ends. That is fine for overlays:
-        the viewer redraws them client-side from the recorded proposals. A
-        web_search figure has no such fallback — the bytes are the only copy,
-        the source URL may rot, and losing them makes a delivered-figure
-        trajectory unreviewable. They are also cheap: capped at 4 per page and
-        only for full/summary calls (5 figures across a 308-episode run).
-
-        Default is repo-relative and therefore persistent; ``WEB_FIGURE_DIR``
-        overrides it. The run id keeps concurrent jobs from colliding at the
-        ``<task_id>`` level, mirroring perceive's run-slug scheme.
-        """
-        cached = getattr(self, "_web_figure_root_cache", None)
-        if cached is not None:
-            return cached
-        override = os.environ.get("WEB_FIGURE_DIR", "").strip()
-        if override:
-            root = Path(override)
-        else:
-            run_id = (
-                os.environ.get("SLURM_JOB_ID")
-                or os.environ.get("PBS_JOBID")
-                or os.environ.get("LSB_JOBID")
-                or "local"
-            )
-            root = Path("tmp") / "web_figures" / f"run-{run_id}"
-        self._web_figure_root_cache = root
-        return root
-
-    def _record_web_media(self, pages: list) -> list[dict[str, Any]]:
-        """Push web_search figures into ``obs["media"]`` so the vision agent
-        actually sees them (issue #144). Mirrors ``_record_retrieve_media``.
-
-        Only genuine figures (``ExtractedImage.kind == "figure"``) are injected;
-        page screenshots and unreachable refs are skipped — a screenshot is not
-        the referenced figure and must not reach the model as one. The
-        downloaded bytes are written under the per-episode artifact dir and
-        referenced by ``path`` (the channel the agent already renders).
-
-        Returns one ``{caption, source_url, path, page}`` entry per figure that
-        actually reached the observation. The caller puts these in the tool's
-        ``metadata`` so the rollout JSONL records *which* figures were shown,
-        not just how many — the counts alone cannot be audited after the fact,
-        and the bytes live outside the record.
-        """
-        if not pages:
-            return []
-        step_idx = max(0, getattr(self, "_step_count", 0) - 1)
-        task = self._current_task if isinstance(self._current_task, dict) else {}
-        task_id = str(task.get("id", "unknown"))
-        ep_dir = self._web_figure_root() / task_id
-        delivered: list[dict[str, Any]] = []
-        for p_idx, page in enumerate(pages):
-            figures = [
-                im for im in getattr(page, "images", [])
-                if getattr(im, "data", None) is not None and getattr(im, "kind", "") == "figure"
-            ]
-            for i, im in enumerate(figures):
-                ct = (im.content_type or "").lower()
-                ext = (
-                    ".png" if "png" in ct
-                    else ".gif" if "gif" in ct
-                    else ".webp" if "webp" in ct
-                    else ".jpg"
-                )
-                img_path = ep_dir / f"web_step{step_idx}_p{p_idx}_img{i}{ext}"
-                try:
-                    ep_dir.mkdir(parents=True, exist_ok=True)
-                    img_path.write_bytes(im.data)
-                except OSError:
-                    continue  # skip on write failure, never crash the episode
-                self._accumulated_media.append({
-                    "kind": "image",
-                    "role": "web_search_figure",
-                    "path": str(img_path.resolve()),
-                    "step": step_idx,
-                    "caption": im.caption,
-                    "source_url": im.url,
-                })
-                delivered.append({
-                    "caption": im.caption,
-                    "source_url": im.url,
-                    "path": str(img_path.resolve()),
-                    "page": p_idx,
-                })
-        return delivered
-
     @staticmethod
     def _perceive_frame_key(frame: Any) -> str:
         if isinstance(frame, bool):
@@ -1417,7 +1237,7 @@ class SurgAgentGymEnv(SurgEnv):
                 "proposal_count": 0,
                 "scene_description": "perceive() was not executed.",
                 "phase_estimate": None,
-                "mean_mask_confidence": 0.0,
+                "mean_proposal_score": 0.0,
                 "visual_config": self.visual_config,
                 "perceive_guardrail": {
                     "blocked": True,
@@ -1488,7 +1308,7 @@ class SurgAgentGymEnv(SurgEnv):
                     "proposal_count": 0,
                     "scene_description": "No candidate regions were proposed.",
                     "phase_estimate": None,
-                    "mean_mask_confidence": 0.0,
+                    "mean_proposal_score": 0.0,
                     "visual_config": self.visual_config,
                     "image_path": image_path,
                 },
@@ -1526,7 +1346,7 @@ class SurgAgentGymEnv(SurgEnv):
                     "proposal_count": 0,
                     "scene_description": "No candidate regions were proposed.",
                     "phase_estimate": None,
-                    "mean_mask_confidence": 0.0,
+                    "mean_proposal_score": 0.0,
                     "visual_config": self.visual_config,
                     "image_path": image_path,
                 },
@@ -1546,23 +1366,7 @@ class SurgAgentGymEnv(SurgEnv):
                 },
             )
 
-        filtered = filter_proposals(raw_perception, granularity=granularity_value) # return a list of Proposal objects
-        # Renumber so the JSON id matches the number stamped on the overlay.
-        # The backend assigns ``proposal_id`` in its raw emission order, but
-        # ``filter_proposals`` then sorts (by score x area_ratio for coarse)
-        # and truncates to top-K, while ``draw_proposal_overlay`` labels each
-        # region with its *list position*. The two therefore diverge: 232 of
-        # 343 positions (68%) across the C1/C3 debug sweep carried an id that
-        # was not its position. Since the agent reads the marks off the image,
-        # a stale id silently binds a proposal's score/area to a different
-        # region than the one it is looking at.
-        #
-        # Safe to mutate in place: ``raw_perception`` is rebuilt on every call
-        # (no cache), and past this point only ``len(raw_perception.proposals)``
-        # is read. Geometry, ordering and filtering are all untouched — this
-        # only relabels.
-        for index, proposal in enumerate(filtered, start=1): # enumerate the filtered proposals starting from 1 (overlay labels are 1-based)
-            proposal.proposal_id = str(index) # "1", "2", ...
+        filtered = filter_proposals(raw_perception, granularity=granularity_value)
         # Emit bbox / center in the convention the current agent expects —
         # [0, 1] xywh by default, or the grounding-native frame when
         # ``BatchRunner`` has propagated the contract's ``PERCEIVE_BBOX_CONVENTION``.
@@ -1577,8 +1381,12 @@ class SurgAgentGymEnv(SurgEnv):
             for proposal in filtered
         ]
         proposal_count = len(public_proposals)
-        mean_score = mean_mask_confidence(filtered)
-        scene_description = build_scene_description(filtered)
+        mean_score = mean_proposal_score(filtered)
+        scene_description = build_scene_description(
+            filtered,
+            image_width=raw_perception.image_width,
+            image_height=raw_perception.image_height,
+        )
         backend_metadata = raw_perception.backend_metadata or {}
 
         # ── Artifact generation: render SoM-style overlay and register. ──
@@ -1616,7 +1424,7 @@ class SurgAgentGymEnv(SurgEnv):
                         "proposal_count": 0,
                         "scene_description": "Overlay rendering failed.",
                         "phase_estimate": None,
-                        "mean_mask_confidence": 0.0,
+                        "mean_proposal_score": 0.0,
                         "visual_config": self.visual_config,
                         "image_path": image_path,
                     },
@@ -1662,7 +1470,7 @@ class SurgAgentGymEnv(SurgEnv):
             "proposal_count": proposal_count,
             "scene_description": scene_description,
             "phase_estimate": None,
-            "mean_mask_confidence": mean_score,
+            "mean_proposal_score": mean_score,
             "visual_config": self.visual_config,
             "image_path": image_path,
         }

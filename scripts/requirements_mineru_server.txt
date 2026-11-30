@@ -1,0 +1,20 @@
+# Requirements for the MinerU parsing server (install on the GPU server)
+#
+# Quick install:
+#   pip install -r scripts/requirements_mineru_server.txt
+#
+# Then pre-download models (recommended before first run, ~20 GB):
+#   mineru-models-download -s huggingface -m all
+#
+# After install, start the server:
+#   python scripts/start_mineru_server.py --backend vlm
+
+# Core MinerU
+mineru>=0.9.0
+
+# ASGI server (needed for uvicorn fallback if mineru-api CLI is missing)
+uvicorn[standard]>=0.29.0
+
+# GPU inference acceleration (Linux only)
+# Comment out if running CPU-only (--backend pipeline)
+vllm>=0.4.0; sys_platform == "linux"

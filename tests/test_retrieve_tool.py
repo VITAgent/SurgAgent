@@ -294,10 +294,7 @@ class TestGating:
 
 
 class TestEnvWiring:
-    # C3 is deliberately absent: it was repurposed from the never-run
-    # "extended KB" tier into the open-web condition (perceive + web_search,
-    # enable_retrieve: false). C2/C4/C-Full remain the KB ladder.
-    @pytest.mark.parametrize("condition", ["C2", "C4", "C-Full"])
+    @pytest.mark.parametrize("condition", ["C2", "C3", "C4", "C-Full"])
     def test_retrieve_is_registered_when_enable_retrieve_true(
         self, condition: str
     ) -> None:

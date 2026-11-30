@@ -1,0 +1,5 @@
+depth_perception
+bimanual_dexterity
+efficiency
+tissue_handling
+case_difficulty

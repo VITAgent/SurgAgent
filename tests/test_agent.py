@@ -228,26 +228,6 @@ class TestActionParsing:
         assert '{"answer": {"c1": 0, "c2": 1, "c3": 2}}' in prompt
         assert "Do not copy the numeric example values" in prompt
 
-    def test_direct_answer_suffix_prompts_stepwise_cot_when_on(self):
-        """reasoning on: plain step-by-step CoT routed to the ``reasoning`` field."""
-        contract = DirectAnswerContract()
-        contract.set_reasoning_mode("on")
-        prompt = contract.system_prompt_suffix([])
-        assert "step by step" in prompt
-        assert 'in the "reasoning" field' in prompt
-        assert '"reasoning": "<step-by-step reasoning>"' in prompt
-        # No agent-style decomposition language should leak into no-tool.
-        assert "task decomposition" not in prompt
-        assert "evidence gap" not in prompt
-
-    def test_direct_answer_suffix_answers_directly_when_off(self):
-        """reasoning off: answer directly — bare {answer} object, no CoT."""
-        contract = DirectAnswerContract()  # reasoning defaults to off
-        prompt = contract.system_prompt_suffix([])
-        assert '"reasoning"' not in prompt          # no reasoning key
-        assert "step by step" not in prompt         # no CoT instruction
-        assert '{"answer": "<direct answer>"}' in prompt
-
     def test_direct_answer_contract_parses_tool_localization_answer_list(self):
         contract = DirectAnswerContract()
         contract.set_runtime_context({"metadata": {"task": "tool_localization"}})
@@ -960,10 +940,7 @@ class TestOpenAISmokeBaseline:
         # contributes tool descriptions without the text-JSON instruction.
         assert "research-style reasoning agent" in prompt
         assert "do NOT have specialized surgical or anatomical knowledge" in prompt
-        assert "what form the answer must take" in prompt
-        assert "which look-alikes you have to rule out" in prompt
-        assert "any evidence you need is still missing" in prompt
-        assert "A hunch is not evidence" in prompt
+        assert "accurately and reliably as possible" in prompt
         assert "Do not invent tool names, parameters, observations, or evidence" in prompt
         assert "Available tools:" in prompt
         assert "submit" in prompt

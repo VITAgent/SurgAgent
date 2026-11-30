@@ -97,7 +97,6 @@ _RUBRIC_TASK_SPECS: dict[str, dict[str, object]] = {
 }
 
 
-
 def submit_answer_schema(
     task_name: str | None,
     *,
@@ -176,25 +175,6 @@ def submit_answer_schema(
     return {"type": "string"}
 
 
-def _direct_answer_framing(reasoning: bool) -> list[str]:
-    """Mode-aware no-tool CoT instructions layered after the base prompt.
-
-    A plain chain-of-thought, not an agent-style task decomposition: no-tool
-    answers in a single shot, so there is nothing to plan or gather. With
-    reasoning on the step-by-step thinking goes into the ``reasoning`` field;
-    with reasoning off the model answers directly.
-    """
-    if reasoning:
-        return [
-            'Think through the question step by step in the "reasoning" field, '
-            "then decide.",
-            'In the "answer" field, return only the final answer in the '
-            "required schema. Do not include any explanation there.",
-            "",
-        ]
-    return []
-
-
 def _direct_answer_format(
     answer_example: object,
     *,
@@ -204,10 +184,9 @@ def _direct_answer_format(
 ) -> str:
     payload: dict[str, object] = {"answer": answer_example}
     if reasoning:
-        payload = {"reasoning": "<step-by-step reasoning>", **payload}
+        payload = {"reasoning": "<brief rationale>", **payload}
 
-    lines = _direct_answer_framing(reasoning)
-    lines += [
+    lines = [
         "Respond with ONLY one JSON object in this exact format:",
         f"  {json.dumps(payload, ensure_ascii=True)}",
     ]
@@ -332,7 +311,7 @@ class DirectAnswerContract(StructuredOutputContract):
     def _response_example_json(self) -> str:
         payload: dict[str, object] = {"answer": self._answer_example()}
         if self.reasoning_enabled():
-            payload = {"reasoning": "<step-by-step reasoning>", **payload}
+            payload = {"reasoning": "<brief rationale>", **payload}
         return json.dumps(payload, ensure_ascii=True)
 
     def _example_guidance_lines(self) -> list[str]:

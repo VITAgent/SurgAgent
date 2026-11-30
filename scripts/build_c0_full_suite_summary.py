@@ -26,10 +26,7 @@ PHASE_DATASETS = [
     "autolaparo", "cataract-101", "cholec80", "grasp",
     "heico", "multibypass140", "pitvis",
 ]
-# Skill assessment is a single merged task (whole-procedure + phase-segment
-# ratings pooled into one skill_assessment file); the old calot/dissection
-# split tasks were merged in.
-SKILL_TASKS = ["skill_assessment"]
+SKILL_TASKS = ["skill_assessment", "calot_skill_assessment", "dissection_skill_assessment"]
 
 
 MODEL_DISPLAY = {
@@ -45,7 +42,6 @@ MODEL_DISPLAY = {
     "google/gemma-3-27b-it":                          ("Gemma3-27B", "10-30B"),
     "Qwen/Qwen2.5-VL-32B-Instruct":                   ("Qwen2.5-VL-32B", ">30B"),
     "Qwen/Qwen3-VL-32B-Instruct":                     ("Qwen3-VL-32B", ">30B"),
-    "Qwen/Qwen3-VL-32B-Thinking":                     ("Qwen3-VL-32B-Thinking", ">30B"),
     "Qwen/Qwen2.5-VL-72B-Instruct":                   ("Qwen2.5-VL-72B", ">30B"),
     "OpenGVLab/InternVL2_5-78B":                      ("InternVL2.5-78B", ">30B"),
     "FreedomIntelligence/HuatuoGPT-Vision-34B-hf":    ("HuatuoGPT-Vision-34B", "Medical"),

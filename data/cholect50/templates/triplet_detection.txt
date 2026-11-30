@@ -1,0 +1,18 @@
+This frame was captured during {surgery_type}. Identify every distinct surgical action triplet visible in this frame. Each action triplet describes one surgical interaction: which instrument is acting, what action it performs, and what target it acts on. Each triplet must use one instrument, one verb, and one target from the label lists below. A frame may contain zero, one, or multiple distinct triplets. If no surgical interaction is visible in the frame, return an empty list `[]` — do not write "none" or any placeholder.
+
+**Label space:**
+Instruments:
+{instruments}
+Verbs:
+{verbs}
+Targets:
+{targets}
+
+Use the label text exactly as written for instrument, verb, and target. List each distinct triplet only once, even if it appears multiple times in the frame.
+
+Respond with a JSON array of triplet strings. Each string uses the format
+"<instrument, verb, target>" with angle brackets, comma-separated, in this
+exact order. Example (two triplets):
+  ["<grasper, retract, gallbladder>", "<grasper, grasp, peritoneum>"]
+Example (no triplet visible):
+  []
