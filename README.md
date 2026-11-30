@@ -23,8 +23,8 @@
 </p>
 
 <p>
-  Gengyuan Zhang<sup>1,2*</sup>&nbsp; Xiao Han<sup>1†</sup>&nbsp; Shijie Zhou<sup>3†</sup>&nbsp; Abdullah Koukash<sup>1†</sup>&nbsp; Jingpei Wu<sup>1,6</sup><br>
-  Jindong Gu<sup>4</sup>&nbsp; Yuqicheng Zhu<sup>5</sup>&nbsp; Nassir Navab<sup>2,3</sup>&nbsp; Volker Tresp<sup>1,2</sup>
+  <a href="https://gengyuanmax.github.io/">Gengyuan Zhang</a><sup>1,2*</sup>&nbsp; Xiao Han<sup>1†</sup>&nbsp; <a href="https://jerryplain.github.io/">Shijie Zhou</a><sup>3†</sup>&nbsp; Abdullah Koukash<sup>1†</sup>&nbsp; Jingpei Wu<sup>1,6</sup><br>
+  <a href="https://jindonggu.github.io/">Jindong Gu</a><sup>4</sup>&nbsp; <a href="https://zhuyuqicheng.github.io/">Yuqicheng Zhu</a><sup>5</sup>&nbsp; <a href="https://www.cs.cit.tum.de/camp/members/cv-nassir-navab/">Nassir Navab</a><sup>2,3</sup>&nbsp; <a href="https://www.dbs.ifi.lmu.de/~tresp/">Volker Tresp</a><sup>1,2</sup>
 </p>
 
 <p>
