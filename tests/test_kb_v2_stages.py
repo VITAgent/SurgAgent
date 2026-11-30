@@ -55,6 +55,12 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def test_case_library_is_not_in_default_sources() -> None:
+    from surgagent.knowledge_base.ingest.staged_pipeline import DEFAULT_SOURCE_SELECTION
+
+    assert "cholect50_case_library" not in DEFAULT_SOURCE_SELECTION
+
+
 def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path: Path) -> None:
     sources_root = tmp_path / "sources"
     statpearls_dir = sources_root / "statpearls" / "NBKTEST001"
@@ -73,11 +79,17 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
     )
 
     cholect50_root = tmp_path / "cholect50"
+    # Evaluation splits exist on disk but must never be classified.
+    for held_out in ("val", "test"):
+        _write_jsonl(
+            cholect50_root / held_out / "triplet_detection.jsonl",
+            [{"id": f"cholect50-triplet_detection-{held_out}-VID02-000001", "answer": []}],
+        )
     _write_jsonl(
-        cholect50_root / "val" / "triplet_detection.jsonl",
+        cholect50_root / "train" / "triplet_detection.jsonl",
         [
             {
-                "id": "cholect50-triplet_detection-val-VID01-000001",
+                "id": "cholect50-triplet_detection-train-VID01-000001",
                 "answer": ["<grasper, grasp, gallbladder>"],
                 "context": {
                     "surgery_type": "laparoscopic cholecystectomy",
@@ -87,7 +99,7 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
                 "metadata": {
                     "dataset": "cholect50",
                     "task": "triplet_detection",
-                    "split": "val",
+                    "split": "train",
                     "video_id": "VID01",
                     "frame_id": 1,
                 },
@@ -104,7 +116,9 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
     )
 
     statpearls = next(item for item in classified if item.source_family == "statpearls")
-    case_source = next(item for item in classified if item.source_family == "case_library")
+    case_sources = [item for item in classified if item.source_family == "case_library"]
+    assert [item.entry_id for item in case_sources] == ["triplet_detection_train"]
+    case_source = case_sources[0]
 
     assert statpearls.ingest_route == "statpearls_pdf_first"
     assert "pdf" in statpearls.input_assets

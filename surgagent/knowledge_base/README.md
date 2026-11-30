@@ -44,7 +44,7 @@ Without `MINERU_SERVER_URL`, `parse_pdf` falls back to a local Docling parse (`p
 Then run the staged pipeline:
 
 ```bash
-python scripts/rebuild_kb.py --skip-cases --table-image-model jina-v4
+python scripts/rebuild_kb.py --table-image-model jina-v4
 ```
 
 | Stage | Function | Output (under `derived/kb_v2/`) |

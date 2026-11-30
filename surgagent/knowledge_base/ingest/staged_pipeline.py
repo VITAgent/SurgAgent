@@ -48,6 +48,9 @@ from surgagent.knowledge_base.ingest.parse_pdf import (
 from surgagent.knowledge_base.ingest.purge import purge_records
 
 PUBLIC_STAGE_ORDER = ("stage1", "stage2", "stage3", "stage4", "stage5", "output")
+# Text sources of SurgWiki. Case records are built separately from the
+# training splits of all benchmark datasets (build_dataset_chunks.py +
+# ingest_legacy_kb.py); the CholecT50-only case library below is opt-in.
 DEFAULT_SOURCE_SELECTION = (
     "sages_guidelines",
     "tg18_guidelines",
@@ -55,8 +58,9 @@ DEFAULT_SOURCE_SELECTION = (
     "statpearls",
     "books",
     "open_manual_surgery",
-    "cholect50_case_library",
 )
+# Only training annotations may enter the knowledge base.
+CASE_LIBRARY_SPLIT = "train"
 OPEN_MANUAL_SOURCE_ID = "open_manual_surgery"
 OPEN_MANUAL_SOURCE_FAMILY = "open_manual"
 
@@ -654,8 +658,14 @@ def _open_manual_raw_record(entry_dir: Path) -> ClassifiedSource:
 
 
 def _case_library_records(cholect50_root: Path) -> list[ClassifiedSource]:
+    """Classify the CholecT50 case library, reading the training split only.
+
+    Validation and test annotations are never ingested: evaluation labels must
+    not leak into the retrieval corpus.
+    """
     records: list[ClassifiedSource] = []
-    for split_dir in sorted(d for d in cholect50_root.iterdir() if d.is_dir()):
+    split_dir = cholect50_root / CASE_LIBRARY_SPLIT
+    if split_dir.is_dir():
         jsonl_path = split_dir / "triplet_detection.jsonl"
         status = "ready" if jsonl_path.exists() else "skipped"
         skip_reason = None if jsonl_path.exists() else "missing triplet_detection.jsonl"

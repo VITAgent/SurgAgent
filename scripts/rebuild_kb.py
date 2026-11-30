@@ -112,7 +112,9 @@ def main() -> None:
         default=None,
         help=(
             "Optional source subset. Examples: sages_guidelines tg18_guidelines "
-            "statpearls open_manual_surgery cholect50_case_library"
+            "statpearls books open_manual_surgery. The CholecT50 case library "
+            "(cholect50_case_library, train split only) is opt-in; SurgWiki case "
+            "records come from build_dataset_chunks.py + ingest_legacy_kb.py."
         ),
     )
     parser.add_argument(
@@ -205,7 +207,7 @@ def main() -> None:
     parser.add_argument(
         "--skip-cases",
         action="store_true",
-        help="Exclude case-library sources.",
+        help="Exclude the opt-in case-library source if it was selected.",
     )
     parser.add_argument(
         "--stop-after",
