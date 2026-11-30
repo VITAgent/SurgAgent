@@ -233,6 +233,11 @@ def _to_payload(item: dict[str, Any]) -> dict[str, Any]:
         "dataset": item.get("dataset"),
         "start_sec": item.get("start_sec"),
         "end_sec": item.get("end_sec"),
+        # Clip provenance (case records / tutorial videos): frame ids of the
+        # clip, the dataset split it was taken from, and the annotation labels.
+        "frame_ids": [str(v) for v in item.get("frame_ids") or []],
+        "split": item.get("split"),
+        "labels": item.get("labels"),
         "quality": item.get("quality"),
         "table_markdown": item.get("table_markdown"),
         "table_caption": item.get("table_caption") or caption,

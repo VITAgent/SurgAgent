@@ -292,8 +292,9 @@ def iter_case_record_chunks(
         if len(image_paths) >= 2:
             n_multi_frame += 1
         dataset = str(row.get("dataset") or "").strip() or "unknown"
-        # video_id from url's parent dir name (collides for autolaparo where
-        # all videos share `imgs/` -- content_hash below disambiguates)
+        # item ids use the url's parent dir name (collides for autolaparo where
+        # all videos share `imgs/` -- content_hash below disambiguates); the
+        # payload prefers the dataset's own video id when the row carries it.
         video_id = Path(url).parent.name or "novid"
         # Content hash includes task + transcript so multi-task chunks on
         # the same clip (cholect50 has tool_detection AND triplet_detection
@@ -319,9 +320,12 @@ def iter_case_record_chunks(
             end_sec=end_sec,
             quality=_safe_float(row.get("quality"), default=1.0),
             extras={
-                "video_id": video_id,
+                "video_id": str(row.get("video_id") or video_id),
                 "clip_duration_s": round(end_sec - start_sec, 3),
                 "n_source_frames": len(frame_ids),
+                "frame_ids": [str(fid) for fid in frame_ids],
+                "split": row.get("split"),
+                "labels": row.get("labels"),
             },
         )
         n_kept += 1
@@ -411,7 +415,11 @@ def iter_tutorial_video_chunks(
             start_sec=start_sec,
             end_sec=_safe_float(row.get("end_sec")),
             quality=_safe_float(row.get("quality"), default=1.0),
-            extras={"video_id": video_id, "source_url": str(row.get("url") or "")},
+            extras={
+                "video_id": video_id,
+                "source_url": str(row.get("url") or ""),
+                "frame_ids": [str(fid) for fid in row.get("frame_ids") or []],
+            },
         )
         n_kept += 1
     logger.info(
@@ -474,5 +482,8 @@ def chunk_to_item(chunk: LegacyChunk) -> dict[str, Any]:
         "dataset": chunk.dataset,
         "start_sec": chunk.start_sec,
         "end_sec": chunk.end_sec,
+        "frame_ids": list(chunk.extras.get("frame_ids") or []),
+        "split": chunk.extras.get("split"),
+        "labels": chunk.extras.get("labels"),
         "quality": chunk.quality,
     }

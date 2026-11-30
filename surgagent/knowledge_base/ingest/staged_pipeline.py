@@ -1061,6 +1061,7 @@ def _case_record_text(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "surgery_type": surgery_type,
         "media": row.get("media") or [],
         "split": metadata.get("split"),
+        "labels": answer,
     }
 
 
@@ -1826,7 +1827,9 @@ def _case_elements_to_chunk_items(
                 "text": element.text,
                 "video_id": metadata.get("video_id"),
                 "frame_id": metadata.get("frame_id"),
+                "frame_ids": [str(metadata["frame_id"])] if metadata.get("frame_id") not in (None, "") else [],
                 "split": metadata.get("split"),
+                "labels": metadata.get("labels"),
             }
         )
     return items
