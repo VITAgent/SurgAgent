@@ -44,9 +44,9 @@ in the next turn — see §6.
     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
     │ Qdrant text  │     │ Qdrant image │     │ BM25 sidecar │
     │ vector top-N │     │ vector top-N │     │ top-100      │
-    │ FILTER:      │     │ FILTER:      │     │ then         │
-    │ source_type  │     │ source_type  │     │ post-filter  │
-    │              │     │ if present   │     │ source_type  │
+    │ FILTER:      │     │ FILTER:      │     │ FILTER:      │
+    │ source_type  │     │ source_type  │     │ source_type  │
+    │              │     │ if present   │     │ score > 0    │
     └──────┬───────┘     └──────┬───────┘     └──────┬───────┘
            │ rank_text          │ rank_image          │ rank_bm25
            └────────────────────┴────────────┬────────┘
@@ -89,7 +89,7 @@ in the next turn — see §6.
 |---|---|---|
 | **text-vector top-100** | semantic text recall | Qdrant native filter on `source_type` (no Python post-filter); jina-v4 text vector |
 | **image-vector top-100** | visual/table recall | Runs when the collection has the `image` named vector; same source filter; Jina-v4 image vectors share the text embedding space |
-| **BM25 top-100** | lexical recall | local sidecar, then Python `source_type` post-filter (BM25 index covers all sources) |
+| **BM25 top-100** | lexical recall | local sidecar; only chunks of the selected `source_type` are ranked (membership read from Qdrant with the same filter as the dense pass, cached per source); chunks without a lexical match (score 0) are not ranked |
 | **union by unit_id** | combine pools | deduplicates text and image representations of the same table/chunk before scoring |
 | **RRF (k=60)** | score-free fusion | sums `1/(60+r_i)` over text-vector, image-vector, and BM25 rankings, where `r_i` is the 1-based rank in ranking `i`; missing rankings contribute 0 |
 | **top-30 by RRF** | cheap pool compression | drops the long tail before the expensive cross-encoder |

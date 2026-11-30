@@ -365,6 +365,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         self._client = self._connect()
         self._has_image_vector = self._collection_has_vector(VECTOR_IMAGE)
         self._sparse_index, self._tokens_by_id = self._load_bm25_sidecar()
+        self._bm25_rows_by_source: dict[str, np.ndarray] = {}
         self._encoder = self._build_encoder()
         self._record_count = self._count_records()
 
@@ -733,10 +734,14 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
             prefetch_depth=self._prefetch_dense,
         )
 
-        # ---------- 2. bm25 top-N₁, then post-filter by source_type ----------
-        bm25_unit_ids_raw, _ = self._bm25_topn(query, self._prefetch_bm25)
-        # Fetch payloads for any BM25-only candidates so we can read their
-        # source_type. Dense already populated payloads_by_uid for its hits.
+        # ---------- 2. bm25 top-N₁ within the same source ----------
+        # The source filter is applied before ranking, exactly as for the
+        # dense pass: BM25 ranks only the chunks of ``source_type``.
+        bm25_unit_ids_raw, _ = self._bm25_topn(
+            query, self._prefetch_bm25, source_type=source_type
+        )
+        # Fetch payloads for BM25-only candidates (dense already populated
+        # payloads_by_uid for its hits).
         missing = [uid for uid in bm25_unit_ids_raw if uid not in payloads_by_uid]
         if missing:
             pts = self._client.retrieve(
@@ -750,6 +755,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                 if uid:
                     payloads_by_uid[uid] = pl
                     point_id_by_uid[uid] = str(p.id)
+        # Safety net: keep only hits whose stored payload confirms the source.
         bm25_unit_ids = [
             uid for uid in bm25_unit_ids_raw
             if payloads_by_uid.get(uid, {}).get("source_type") == source_type
@@ -1113,27 +1119,69 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                 out[j] = full[idx]
         return out
 
-    def _bm25_topn(self, query: str, n: int) -> tuple[list[str], np.ndarray]:
-        """Independent BM25 top-N retrieval over the full corpus.
+    def _bm25_topn(
+        self, query: str, n: int, *, source_type: str
+    ) -> tuple[list[str], np.ndarray]:
+        """BM25 top-N among the chunks of one ``source_type``.
 
-        Used by :meth:`search_top1_by_source` to give BM25 its own
-        candidate slate (instead of merely re-scoring dense's pool).
-        Returns ``(unit_ids, scores)`` already sorted descending by
-        BM25 score.
+        Used by :meth:`search_top1_by_source` to give BM25 its own candidate
+        slate (instead of merely re-scoring dense's pool). The source filter
+        is applied *before* ranking, so small sources (case records,
+        guidelines) are not crowded out by the large ones. Chunks without
+        any lexical match (score <= 0) are not ranked. Returns
+        ``(unit_ids, scores)`` sorted by descending BM25 score; ties keep
+        sidecar order, so results are deterministic.
         """
-        if not self._tokens_by_id:
-            return [], np.zeros(0, dtype=np.float32)
+        empty: tuple[list[str], np.ndarray] = ([], np.zeros(0, dtype=np.float32))
+        if not self._tokens_by_id or n <= 0:
+            return empty
+        rows = self._bm25_rows_for_source(source_type)
+        if rows.size == 0:
+            return empty
         full = self._sparse_index.score(query)
         if full.size == 0:
-            return [], np.zeros(0, dtype=np.float32)
-        n = min(n, full.size)
-        if n >= full.size:
-            order = np.argsort(-full)
-        else:
-            part = np.argpartition(-full, n)[:n]
-            order = part[np.argsort(-full[part])]
-        unit_ids = [self._bm25_order[int(i)] for i in order]
-        return unit_ids, full[order].astype(np.float32)
+            return empty
+        scores = full[rows]
+        matched = scores > 0
+        rows, scores = rows[matched], scores[matched]
+        order = np.argsort(-scores, kind="stable")[:n]
+        unit_ids = [self._bm25_order[int(i)] for i in rows[order]]
+        return unit_ids, scores[order].astype(np.float32)
+
+    def _bm25_rows_for_source(self, source_type: str) -> np.ndarray:
+        """Row indices of the BM25 sidecar whose chunk belongs to ``source_type``.
+
+        Membership is read from Qdrant with the same payload filter the dense
+        pass uses, so both passes see exactly the same pool. Cached per
+        source for the lifetime of the KB instance.
+        """
+        cache = getattr(self, "_bm25_rows_by_source", None)
+        if cache is None:
+            cache = self._bm25_rows_by_source = {}
+        if source_type in cache:
+            return cache[source_type]
+
+        qdrant_filter = self._build_qdrant_filter({"source_type": source_type})
+        rows: list[int] = []
+        offset = None
+        while True:
+            points, offset = self._client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=qdrant_filter,
+                limit=10_000,
+                offset=offset,
+                with_payload=["unit_id"],
+                with_vectors=False,
+            )
+            for point in points or []:
+                uid = str((point.payload or {}).get("unit_id") or "")
+                row = self._bm25_index_by_id.get(uid)
+                if row is not None:
+                    rows.append(row)
+            if offset is None:
+                break
+        cache[source_type] = np.asarray(sorted(set(rows)), dtype=np.int64)
+        return cache[source_type]
 
     def _build_qdrant_filter(self, filters: dict[str, Any] | None):
         if not filters:

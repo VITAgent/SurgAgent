@@ -600,7 +600,9 @@ class TestQdrantRetrieveRankFusion:
     def test_source_filtered_retrieve_uses_image_ranking_when_text_misses(self):
         kb = self._kb_shell()
 
-        def _empty_bm25(query: str, n: int) -> tuple[list[str], np.ndarray]:
+        def _empty_bm25(
+            query: str, n: int, *, source_type: str
+        ) -> tuple[list[str], np.ndarray]:
             return [], np.zeros(0, dtype=np.float32)
 
         kb._bm25_topn = _empty_bm25  # type: ignore[method-assign]
