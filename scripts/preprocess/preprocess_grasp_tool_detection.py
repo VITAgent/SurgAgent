@@ -56,6 +56,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 TASK = "tool_detection"
 DATASET_META = "grasp"
 DATASET_FOLDER = "grasp"
@@ -176,8 +179,8 @@ def main() -> int:
     if not label_lines:
         label_lines = [CATEGORY_ID_TO_NAME[i] for i in range(1, 8)]
 
-    (ds_dir / "labels" / f"{TASK}.txt").write_text("\n".join(label_lines) + "\n", encoding="utf-8")
-    (ds_dir / "templates" / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(ds_dir / "labels" / f"{TASK}.txt", "\n".join(label_lines) + "\n")
+    write_unless_exists(ds_dir / "templates" / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     for split_name, json_path in split_files.items():
         if not json_path.is_file():

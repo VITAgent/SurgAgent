@@ -65,9 +65,7 @@ class Sam2ProposalBackend(PerceptionBackend):
         if self.config.stability_score_thresh is not None:
             call_kwargs["stability_score_thresh"] = self.config.stability_score_thresh
         outputs = self._ensure_mask_generator()(image, **call_kwargs)
-        proposals = self._normalize_outputs(
-            outputs=outputs, width=width, height=height, image=image
-        )
+        proposals = self._normalize_outputs(outputs=outputs, width=width, height=height)
         return RawPerception(
             proposals=proposals,
             image_width=width,
@@ -133,13 +131,7 @@ class Sam2ProposalBackend(PerceptionBackend):
         outputs: Any,
         width: int,
         height: int,
-        image: Any = None,
     ) -> list[RawProposal]:
-        # Luminance plane, used to flag regions that are essentially black.
-        # SAM scores mask *quality*, so the endoscope's letterbox border — a
-        # large, perfectly crisp, unambiguous shape — routinely comes back at
-        # ~0.99 while containing nothing at all.
-        luminance = self._luminance_plane(image)
         proposals: list[RawProposal] = []
         for idx, record in enumerate(self._extract_records(outputs)):
             if not isinstance(record, dict):
@@ -159,13 +151,9 @@ class Sam2ProposalBackend(PerceptionBackend):
             )
             proposals.append(
                 RawProposal(
-                    # 1-indexed id in this backend's raw emission order. It is
-                    # NOT the number the VLM sees: the sort below, and the sort
-                    # + top-K in ``filter_proposals``, both reorder the list
-                    # without renumbering. ``_run_perceive`` reassigns
-                    # ``proposal_id`` to the final list position right before
-                    # the JSON and the overlay are built, so that the id and
-                    # the mark stamped on the image agree.
+                    # 1-indexed numeric id; overlay renderer writes the same
+                    # number onto the image so proposal_id lines up with the
+                    # mark the VLM sees.
                     proposal_id=str(idx + 1),
                     score=score,
                     bbox=bbox,
@@ -173,9 +161,6 @@ class Sam2ProposalBackend(PerceptionBackend):
                     area_ratio=area_ratio,
                     center=center,
                     mask=mask,
-                    dark_pixel_fraction=self._dark_pixel_fraction(
-                        luminance=luminance, mask=mask, bbox=bbox
-                    ),
                     metadata={
                         "stability_score": self._maybe_float(record.get("stability_score")),
                         "predicted_iou": self._maybe_float(record.get("predicted_iou")),
@@ -234,67 +219,6 @@ class Sam2ProposalBackend(PerceptionBackend):
         if mask is None:
             return None
         return self._bbox_from_mask(mask)
-
-    # A pixel at or below this 8-bit luminance counts as black. Endoscope
-    # letterbox pixels sit at 0-2; the darkest real tissue observed in the
-    # C1/C3 frames stays well above this.
-    DARK_PIXEL_LUMINANCE = 10.0
-
-    @staticmethod
-    def _luminance_plane(image: Any) -> Any:
-        """Greyscale array for *image*, or ``None`` if it cannot be derived."""
-        if image is None:
-            return None
-        try:
-            import numpy as np  # noqa: PLC0415
-
-            if hasattr(image, "convert"):  # PIL.Image
-                return np.asarray(image.convert("L"), dtype=float)
-            arr = np.asarray(image, dtype=float)
-            if arr.ndim == 2:
-                return arr
-            if arr.ndim == 3 and arr.shape[2] >= 3:
-                # Rec. 601 luma, matching PIL's "L" conversion.
-                return (
-                    0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
-                )
-        except Exception:  # noqa: BLE001 - never fail perception over a stat
-            return None
-        return None
-
-    @classmethod
-    def _dark_pixel_fraction(
-        cls, *, luminance: Any, mask: Any, bbox: ProposalBBox
-    ) -> float | None:
-        """Share of the region's pixels that are essentially black.
-
-        Measured over the mask when one is available (the region actually
-        segmented), else over the bbox. Returns ``None`` when no luminance
-        plane could be derived, so callers can tell "not dark" apart from
-        "not measured".
-        """
-        if luminance is None:
-            return None
-        try:
-            import numpy as np  # noqa: PLC0415
-
-            if mask is not None:
-                mask_arr = np.asarray(mask, dtype=bool)
-                if mask_arr.shape == luminance.shape and mask_arr.any():
-                    return float(
-                        (luminance[mask_arr] <= cls.DARK_PIXEL_LUMINANCE).mean()
-                    )
-            height, width = luminance.shape
-            x1 = max(0, int(bbox.x1))
-            y1 = max(0, int(bbox.y1))
-            x2 = min(width, int(bbox.x1 + bbox.w))
-            y2 = min(height, int(bbox.y1 + bbox.h))
-            if x2 <= x1 or y2 <= y1:
-                return None
-            patch = luminance[y1:y2, x1:x2]
-            return float((patch <= cls.DARK_PIXEL_LUMINANCE).mean())
-        except Exception:  # noqa: BLE001 - never fail perception over a stat
-            return None
 
     @staticmethod
     def _extract_score(record: dict[str, Any]) -> float:

@@ -1,0 +1,3 @@
+This frame was captured during {surgery_type}. What is the current surgical phase shown in this frame? Reply with exactly one label copied verbatim from the following list:
+{labels}
+Output only the label text.

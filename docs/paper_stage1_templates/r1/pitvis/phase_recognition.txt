@@ -1,0 +1,3 @@
+This frame was captured during {surgery_type}. What is the current surgical step shown in this frame? Reply with exactly one label copied verbatim from the following list:
+{labels}
+Use the label text exactly as written.

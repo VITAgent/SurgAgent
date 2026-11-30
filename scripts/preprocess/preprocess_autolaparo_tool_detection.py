@@ -55,6 +55,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 TASK = "tool_detection"
 DATASET_META = "autolaparo"
 DATASET_FOLDER = "autolaparo"
@@ -161,8 +164,8 @@ def main() -> int:
     for d in (ds_dir / "labels", ds_dir / "templates", ds_dir / "train", ds_dir / "test"):
         d.mkdir(parents=True, exist_ok=True)
 
-    (ds_dir / "labels" / f"{TASK}.txt").write_text("\n".join(LABEL_LINES) + "\n", encoding="utf-8")
-    (ds_dir / "templates" / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(ds_dir / "labels" / f"{TASK}.txt", "\n".join(LABEL_LINES) + "\n")
+    write_unless_exists(ds_dir / "templates" / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     records: dict[str, list[dict]] = {"train": [], "test": []}
     n_missing_mask = 0

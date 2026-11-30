@@ -2,7 +2,6 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import yaml
 
 from scripts.run_batch import (
@@ -103,20 +102,6 @@ def test_resolve_contract_builds_vllm_guided_contract():
     assert contract.__class__.__name__ == "VLLMGuidedContract"
     kwargs = contract.request_kwargs([])
     assert kwargs["extra_body"]["guided_decoding_backend"] == "xgrammar"
-
-
-def test_resolve_contract_builds_qwen_native_contract():
-    contract = _resolve_contract("vllm", {"contract": "qwen_native"})
-
-    assert contract.__class__.__name__ == "QwenNativeToolsContract"
-    assert contract.carries_tool_results_natively() is True
-    # Native tool calling must not also send guided_json.
-    assert "extra_body" not in contract.request_kwargs([])
-
-
-def test_resolve_contract_rejects_qwen_native_for_other_backends():
-    with pytest.raises(ValueError, match="only supported with agent 'vllm'"):
-        _resolve_contract("openai", {"contract": "qwen_native"})
 
 
 def test_resolve_contract_builds_claude_structured_contract():

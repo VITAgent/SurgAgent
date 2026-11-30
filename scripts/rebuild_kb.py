@@ -155,7 +155,7 @@ def main() -> None:
         help=(
             "Hosted embed-server URL (e.g. http://localhost:8080). When set, "
             "stage 5 routes all encoding through the server instead of loading "
-            "the model locally. Use with the madeira embed_server tunnel."
+            "the model locally. Use with scripts/embed_server.py on a GPU host."
         ),
     )
     parser.add_argument(

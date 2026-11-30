@@ -20,15 +20,7 @@ Answer: sorted list of unique instrument names present in the frame.
 Empty list when int_instrument1 == 0 (no visible tool).
 Frames where int_instrument1 == -1 are skipped entirely.
 
-Sampling: every row, i.e. 1 Hz; the frame of second s is frame 24 s.
-
-Until 2026-10-18 this read ``int_time`` as a frame number: it kept the rows
-whose second is a multiple of 24 and gave the label of second s to frame s
-(second s / 24), at time s / 24. The tasks were regenerated in June with
-frame = 24 x second, but the knowledge base's case records, built in April
-from that output, paired PitVis labels with frames ~24x earlier
-(scripts/knowledge_base/fix_pitvis_case_records.py).
-
+Sampling: 1 Hz → every 24 frames (int_time % 24 == 0).
 Frames are produced by extract_pitvis_frames.py::
 
     {data_root}/pitvis/frames/video_{id:02d}/frame_{f:06d}.jpg
@@ -61,6 +53,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
 
 TASK = "tool_detection"
 DATASET_META = "pitvis"
@@ -169,6 +164,17 @@ def main() -> int:
         help="Write tool_detection_debug.jsonl for the test split",
     )
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument(
+        "--align-frames-to-seconds",
+        action="store_true",
+        help=(
+            "Attach each annotation (one row per second of video) to the frame of "
+            "that second (frame = 24 x second). Without this flag the record uses "
+            "frame index = second, which reproduces the paper's SurgKnowBench files "
+            "exactly but shows the frame at second/24 (docs/known_issues.md). Ids, "
+            "labels and the 1-in-24-seconds sampling are identical either way."
+        ),
+    )
     args = parser.parse_args()
 
     data_root = args.data_root.resolve()
@@ -186,13 +192,14 @@ def main() -> int:
     for d in (ds_dir / "labels", ds_dir / "templates", ds_dir / "train", ds_dir / "test"):
         d.mkdir(parents=True, exist_ok=True)
 
-    (ds_dir / "labels" / f"{TASK}.txt").write_text("\n".join(label_lines) + "\n", encoding="utf-8")
-    (ds_dir / "templates" / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(ds_dir / "labels" / f"{TASK}.txt", "\n".join(label_lines) + "\n")
+    write_unless_exists(ds_dir / "templates" / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     records: dict[str, list[dict]] = {"train": [], "test": []}
     stats: dict[str, dict[str, int]] = {
         split: {
             "out_of_patient": 0,
+            "dropped_non_1hz": 0,
             "missing_frame": 0,
             "malformed": 0,
         }
@@ -232,6 +239,11 @@ def main() -> int:
                     st["out_of_patient"] += 1
                     continue
 
+                # Sample at 1 Hz
+                if int_time % FPS != 0:
+                    st["dropped_non_1hz"] += 1
+                    continue
+
                 # Build answer: collect unique instrument names (skip 0/-1/-2)
                 present: set[str] = set()
                 for iid in (int_instr1, int_instr2):
@@ -241,14 +253,15 @@ def main() -> int:
                             present.add(name)
                 answer = sorted(present)
 
-                # int_time is the second; the frame of that second at 24 fps.
-                frame_idx = int_time * FPS
+                # Paper files: frame index = int_time (the annotation's second),
+                # i.e. the image shown is at second int_time / FPS.
+                frame_idx = int_time * FPS if args.align_frames_to_seconds else int_time
                 rel = f"{DATASET_FOLDER}/frames/video_{vid_id:02d}/frame_{frame_idx:06d}.jpg"
                 if args.require_frames and not (out_root / rel).is_file():
                     st["missing_frame"] += 1
                     continue
 
-                ts = float(int_time)
+                ts = float(frame_idx) / float(FPS)
                 rec_id = (
                     f"{DATASET_META}-{TASK}-{split}"
                     f"-video{vid_id:02d}-{int_time:06d}"
@@ -273,7 +286,6 @@ def main() -> int:
                         "split": split,
                         "video_id": f"video_{vid_id:02d}",
                         "frame_id": frame_idx,
-                        "second_index": int_time,
                         "surgery_type": SURGERY_TYPE,
                     },
                 }
@@ -292,6 +304,7 @@ def main() -> int:
         print(
             f"Wrote {jsonl_path.relative_to(out_root)}: {len(recs)} rows "
             f"(out_of_patient: {st['out_of_patient']}, "
+            f"dropped_non_1hz: {st['dropped_non_1hz']}, "
             f"missing_frame: {st['missing_frame']}, "
             f"malformed: {st['malformed']})"
         )

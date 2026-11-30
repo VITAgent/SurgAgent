@@ -1131,14 +1131,14 @@ def run_embedding(
 
 
 # ---------------------------------------------------------------------------
-# Jingpei chunk text-embedding driver (issue #121)
+# Legacy (case-record / tutorial-video) chunk text-embedding driver (issue #121)
 #
 # Pure text embedding for case_record + tutorial_video chunks loaded by
 # ``surgagent.knowledge_base.ingest.legacy_chunks``. Per the advisor, image
 # frames ride along in payload (``image_paths``), they are NOT embedded --
 # transcript is the sole retrieval key.
 #
-# Output layout matches Abdullah's per-source stage5 convention so future
+# Output layout matches the ingest pipeline's per-source stage5 convention so future
 # rebuilds via ``staged_pipeline.build_stage_output_index`` pick this up
 # automatically:
 #     <output_dir>/items.jsonl
@@ -1155,7 +1155,7 @@ def embed_legacy_text(
     batch_size: int = 64,
     checkpoint_every: int = 5000,
 ) -> dict[str, Any]:
-    """Embed transcript text from a list of legacy items and write Abdullah-shape sidecars.
+    """Embed transcript text from a list of legacy items and write ingest-pipeline-shaped sidecars.
 
     ``items`` are dicts produced by ``legacy_chunks.chunk_to_item``.
     ``embedder`` is any object with ``encode_batch(texts) -> np.ndarray``

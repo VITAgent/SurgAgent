@@ -1,10 +1,9 @@
 """Loader for pre-segmented case-record + tutorial-video chunks (issue #121).
 
 Reads the JSONL files produced under
-``raw_data/knowledge_base/chunks/{case_record,tutorial_video}/`` on
-b306dd11's shared workspace, resolves the per-chunk frame paths against
+``raw_data/knowledge_base/chunks/{case_record,tutorial_video}/``, resolves the per-chunk frame paths against
 the canonical ``data/`` (case_record) or ``raw_data/`` (tutorial_video)
-trees, and yields Abdullah-shape item dicts ready for
+trees, and yields ingest-pipeline-shaped item dicts ready for
 ``embed_legacy_text`` and ``append_to_index``.
 
 Design choices (per advisor + #121 spec):
@@ -13,7 +12,7 @@ Design choices (per advisor + #121 spec):
   ride along in the payload as ``image_paths`` (plural) for the agent's
   downstream visual reasoning -- they are NOT embedded.
 * Each chunk → one item dict → one Qdrant point. Multi-frame is captured
-  by ``image_paths`` (list), an extension of Abdullah's ``image_path``
+  by ``image_paths`` (list), an extension of the ingest pipeline's ``image_path``
   (singular, used for PDF table chunks).
 * Frame path resolution differs by source:
     - case_record: ``frame_ids`` are integer indices; full path =
@@ -23,7 +22,7 @@ Design choices (per advisor + #121 spec):
 * Chunks with zero resolvable frames are dropped (no visual evidence to
   surface).
 * No dedup at the loader -- transcripts can legitimately repeat across
-  adjacent case_record chunks (Abdullah disables dedup for the existing
+  adjacent case_record chunks (the ingest pipeline disables dedup for the existing
   ``cholect50_case_library`` source for the same reason; see
   ``staged_pipeline.py`` ~line 1450).
 """
@@ -42,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Source ids -- match Abdullah's `source_id` convention (lowercase snake_case
+# Source ids -- match the ingest pipeline's `source_id` convention (lowercase snake_case
 # with a project-prefix). These names will appear in Qdrant payloads and the
 # stage5_embeddings/<source_id>/ directory layout.
 # ---------------------------------------------------------------------------
@@ -237,7 +236,7 @@ def _resolve_case_image_paths(
 ) -> list[str]:
     """Resolve image_paths for one case_record chunk.
 
-    Per Jingpei's confirmed chunk design:
+    Per the agreed chunk design:
       * Each chunk represents a "label-run" — consecutive frames sharing
         the same GT label. The URL points to the *representative* frame
         for that run; ``frame_ids`` documents the run's span (metadata),
@@ -294,9 +293,8 @@ def iter_case_record_chunks(
 ) -> Iterator[LegacyChunk]:
     """Yield resolved chunks from one case_record JSONL.
 
-    ``data_root`` should point at the canonical ``data/`` tree (e.g.
-    ``/anvme/workspace/b306dd11-surggym/SurgAgentGym/data``) -- the
-    same root the rest of SurgAgentGym uses for dataset frames.
+    ``data_root`` should point at the canonical ``data/`` tree -- the
+    same root the rest of the benchmark uses for dataset frames.
 
     Per the source-data contract, each row provides exactly ONE
     representative frame URL (``url``). The emitted
@@ -412,8 +410,7 @@ def iter_tutorial_video_chunks(
     """Yield resolved chunks from the tutorial_video JSONL (surglavi).
 
     ``repo_root`` is the root that ``frame_ids`` are relative to -- in
-    practice the b306dd11 shared workspace
-    (``/anvme/workspace/b306dd11-surggym/SurgAgentGym``), which contains
+    practice the repository root, which contains
     ``raw_data/knowledge_base/surglavi/frames/...``.
     """
     n_total = 0
@@ -473,7 +470,7 @@ def iter_tutorial_video_chunks(
 
 
 # ---------------------------------------------------------------------------
-# Chunk → Abdullah-shape item dict
+# Chunk → ingest-pipeline-shaped item dict
 # ---------------------------------------------------------------------------
 
 
@@ -508,7 +505,7 @@ def chunk_to_item(chunk: LegacyChunk) -> dict[str, Any]:
         "breadcrumb": breadcrumb,
         "element_type": "case" if is_case else "video_segment",
         "caption": None,
-        "image_path": chunk.image_paths[0],  # singular for Abdullah parity
+        "image_path": chunk.image_paths[0],  # singular for ingest-pipeline parity
         "image_paths": list(chunk.image_paths),  # plural list (new field)
         "image_embedding_ready": False,
         "table_markdown": None,

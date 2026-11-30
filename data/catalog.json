@@ -1,37 +1,34 @@
 {
-  "schema_version": 1,
-  "snapshot_date": "2026-10-19",
-  "inventory_date": "2026-11-05",
-  "source_root": "/anvme/workspace/b306dd11-surggym/SurgAgentGym/camera_ready",
-  "ssh_host": "alex.nhr.fau.de.vita",
-  "datasets": [
-    {
-      "id": "surgknowbench-paper-full",
-      "setting": "paper-submission-2026-05",
-      "directory": "A_paper_submission_2026-05/01_benchmark_data/surgknowbench_full_test",
-      "manifest": "data/manifests/paper-full.jsonl",
-      "reported_files": 19,
-      "reported_records": 376602,
-      "observed_files": 19,
-      "observed_records": 376602,
-      "status": "internal-historical",
-      "license": null,
-      "media_included": false,
-      "observed_bytes": 205762974
-    },
-    {
-      "id": "surgknowbench-paper-hard",
-      "setting": "paper-submission-2026-05",
-      "directory": "A_paper_submission_2026-05/01_benchmark_data/surgknowbench_hard",
-      "manifest": "data/manifests/paper-hard.jsonl",
-      "reported_files": 17,
-      "reported_records": 952,
-      "observed_files": 17,
-      "observed_records": 952,
-      "status": "internal-historical",
-      "license": null,
-      "media_included": false,
-      "observed_bytes": 529437
-    }
-  ]
+ "schema_version": 1,
+ "snapshot_date": "2026-10-19",
+ "datasets": [
+  {
+   "id": "surgknowbench-paper-full",
+   "setting": "paper-submission-2026-05",
+   "manifest": "data/manifests/paper-full.jsonl",
+   "reported_files": 19,
+   "reported_records": 376602,
+   "observed_files": 19,
+   "observed_records": 376602,
+   "status": "reference-checksums",
+   "license": null,
+   "media_included": false,
+   "observed_bytes": 205762974
+  },
+  {
+   "id": "surgknowbench-paper-hard",
+   "setting": "paper-submission-2026-05",
+   "manifest": "data/manifests/paper-hard.jsonl",
+   "reported_files": 17,
+   "reported_records": 952,
+   "observed_files": 17,
+   "observed_records": 952,
+   "status": "reference-checksums",
+   "license": null,
+   "media_included": false,
+   "observed_bytes": 529437
+  }
+ ],
+ "path_root": "benchmark data root (the --data-path of the run scripts, default data/)",
+ "note": "Checksums of the task JSONL files used for the paper (arXiv 2611.11437). No task records or media are distributed; build them with scripts/preprocess/ and scripts/build_hard_from_ids.py, then verify with `python tools/data_registry.py verify --root data`."
 }

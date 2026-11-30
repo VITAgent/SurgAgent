@@ -1,0 +1,35 @@
+# Requirements for the KB embedding server (#83)
+#
+# Install on the GPU host (or inside a SLURM job venv):
+#   pip install -r scripts/requirements_embed_server.txt
+#
+# Then start the server:
+#   uvicorn scripts.embed_server:app --host 0.0.0.0 --port 8080
+# on a GPU node of your cluster (wrap the uvicorn command in your scheduler's job script).
+
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2
+numpy<3
+pyyaml
+requests
+pillow
+
+# Model stack
+# NOTE: transformers pinned <5.0 because jina-v3 trust_remote_code
+# (configuration_xlm_roberta.py) passes torch.dtype to hasattr() which
+# requires a string on transformers 5.x. sentence-transformers kept
+# below 5 for API stability.
+torch>=2.2
+transformers>=4.44,<5.0
+sentence-transformers>=2.7,<5.0
+huggingface-hub<0.34
+accelerate>=0.30
+safetensors
+tokenizers
+
+# Optional (only for entries in configs/kb/embedding_models.yaml that need them)
+openai>=1.40          # backend: openai
+einops                # some jina/nomic checkpoints
+peft>=0.10            # jina-v4 (LoRA adapters in trust_remote_code)
+torchvision>=0.17     # jina-v4 (multimodal: AutoVideoProcessor)

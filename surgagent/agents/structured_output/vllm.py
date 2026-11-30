@@ -78,8 +78,8 @@ class VLLMGuidedContract(StructuredOutputContract):
             return self.cot_preamble()
         tool_block = "\n".join(s.to_text() for s in tools)
         return f"{self.cot_preamble()}Available tools:\n{tool_block}"
-
-    # token-level constrained decoding via ``guided_json``
+    
+    # token-level constrained decoding via ``guided_json`` 
     # — pass the schema through ``extra_body``.
     def request_kwargs(self, tools: list[ToolSchema]) -> dict[str, Any]:
         guided: dict[str, Any] = {"guided_json": self._step_schema(tools)}
@@ -104,8 +104,8 @@ class VLLMGuidedContract(StructuredOutputContract):
         When ``reasoning_mode=on`` the ``reasoning`` field is REQUIRED, not
         merely allowed: xgrammar/vllm_guided won't force an optional field,
         and Qwen3-VL-Instruct tends to skip optional parts to save tokens,
-        which makes the switch silently ineffective. ``DirectAnswerContract``
-        (``_answer_schema``) uses the same reasoning-first insertion order.
+        which makes the switch silently ineffective. Mirrors the
+        ``DirectAnswerContract`` behaviour (required=['reasoning','answer']).
 
         Key ordering: when reasoning is enabled it MUST appear before
         ``action_call`` in the properties dict. xgrammar respects insertion
@@ -217,21 +217,16 @@ class VLLMDirectAnswerContract(DirectAnswerContract):
         return {"extra_body": guided}
 
     def _answer_schema(self) -> dict[str, Any]:
-        # Key ordering mirrors ``_step_schema``: when reasoning is enabled it MUST
-        # be inserted into ``properties`` BEFORE ``answer``. xgrammar respects
-        # insertion order for object generation, so answer-before-reasoning makes
-        # the reasoning post-hoc (emitted after the answer is already committed)
-        # and reopens the same trailing-whitespace stall window. Insert reasoning
-        # first so it actually conditions the direct answer.
-        properties: dict[str, Any] = {}
+        properties: dict[str, Any] = {
+            "answer": self._answer_value_schema(),
+        }
         required = ["answer"]
         if self.reasoning_enabled():
             properties["reasoning"] = {
                 "type": "string",
-                "description": "Brief rationale for the direct answer.",
+                "description": "Optional brief rationale for the direct answer.",
             }
             required = ["reasoning", "answer"]
-        properties["answer"] = self._answer_value_schema()
         return {
             "type": "object",
             "properties": properties,

@@ -1,0 +1,38 @@
+You are given one or more images in time order from the same interval during {surgery_type}. Assess Strasberg's Critical View of Safety (CVS) for this interval using all provided images jointly.
+
+Key mapping:
+- c1 = two structures
+- c2 = cystic plate
+- c3 = hepatocystic triangle
+
+Score each criterion independently using this rubric:
+
+c1 (two structures)
+2: Exactly two structures can immediately and clearly be seen connecting to the gallbladder.
+1: Two structures are visible, but overlap or technical issues reduce clarity.
+0: Two separate structures cannot be confirmed, or more or fewer than two structures are visible.
+
+c2 (cystic plate)
+2: The cystic plate is clearly visible to approximately its lower one third.
+1: The cystic plate is visible but incompletely exposed or not optimally seen.
+0: The cystic plate is not visible, or more dissection is needed.
+
+c3 (hepatocystic triangle)
+2: The hepatocystic triangle is cleared of tissue so the cystic structures are clearly visible and no other structures remain in the triangle.
+1: Much of the triangle is visible, but incomplete dissection or technical issues reduce certainty.
+0: Tissue or technical issues obscure the triangle so clearance cannot be confirmed.
+
+Allowed integer values: 0, 1, 2
+
+Rules:
+- Use all provided images together to judge the interval.
+- Base the scores only on visible evidence in the provided interval.
+- If visibility is insufficient, use the lower score rather than infer unseen anatomy.
+- Do not output a total score, a separate CVS yes/no flag, explanations, markdown, or extra keys.
+
+Use exactly these integer score keys: c1, c2, c3.
+Each value must be one of the allowed integer scores above.
+Assign each score independently from the current interval; any example numbers shown elsewhere are illustrative only and should not be copied.
+
+Respond with a JSON object:
+  {"c1": <int>, "c2": <int>, "c3": <int>}

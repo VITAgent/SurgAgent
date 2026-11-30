@@ -27,12 +27,11 @@ PROJECT_ROOT = _find_project_root()
 KB_PIPELINE_ROOT = PROJECT_ROOT / "kb_source_collection" / "kb_pipeline"
 SOURCES_ROOT = KB_PIPELINE_ROOT / "sources"
 
-# External SSD with MinerU-parsed data (guidelines + StatPearls).
-# Override via the SURGAGENT_SSD_DATA_ROOT env var -- the absolute mount path
-# below is the developer-machine default and does not exist in Docker / CI /
-# Linux. Stage 1 calls ``SSD_DATA_ROOT.exists()`` before using it, so an
-# unset/invalid path transparently falls back to the local source tree.
-_DEFAULT_SSD_DATA_ROOT = "/Volumes/Samsung SSD-Bachelorarbeit/Research_data"
+# Optional root of MinerU-parsed source documents (guidelines + StatPearls),
+# e.g. on external storage. Set SURGAGENT_SSD_DATA_ROOT to use it. Stage 1
+# calls ``SSD_DATA_ROOT.exists()`` before using it, so an unset/missing path
+# falls back to the local source tree.
+_DEFAULT_SSD_DATA_ROOT = str(KB_PIPELINE_ROOT / "parsed")
 SSD_DATA_ROOT = Path(os.environ.get("SURGAGENT_SSD_DATA_ROOT", _DEFAULT_SSD_DATA_ROOT))
 
 # Derived outputs now live alongside the ingest code

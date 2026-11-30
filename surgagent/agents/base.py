@@ -82,14 +82,6 @@ class AgentResponse:
     error: str = ""
     reasoning_text: str | None = None
     parsed_ok: bool = False
-    # Per-token logprobs for this step's generation (tau2-uq shape), when the
-    # backend was asked to return them. ``None`` otherwise.
-    logprobs: list[dict[str, Any]] | None = None
-    # ``choices[0].finish_reason`` from the accepted generation: "stop" (the
-    # model ended its turn), "length" (it hit the token budget mid-generation),
-    # etc. Recorded so a truncated-but-honored turn is visible directly instead
-    # of reverse-engineered from repair strings in the next step's raw_request.
-    finish_reason: str | None = None
 
     # ------------------------------------------------------------------
     # Convenience helpers for structured-action and plain-text modes.
@@ -171,78 +163,31 @@ class BaseAgent(ABC):
     DEFAULT_SYSTEM_PROMPT = (
         "You are a research-style reasoning agent operating in a tool-using "
         "environment. You do NOT have specialized surgical or anatomical "
-        "knowledge — you have general reasoning ability plus tools that can "
-        "re-examine what is already in front of you and supply the domain "
-        "knowledge you lack.\n\n"
-        "Reason the problem through before you act. Keep that reasoning in "
-        "your thinking, not in your reply. Settle three things first: the form "
-        "the answer must take and the values allowed; the look-alikes you must "
-        "rule out, and how; and what evidence is still missing. A hunch about "
-        "a name or a criterion is not evidence — you have no surgical training, "
-        "so \"I think this instrument is called X\" or \"I think this counts as "
-        "meeting the criterion\" is a gap to close, not an answer to give. A "
-        "judgement you can read off the image, in words you already understand, "
-        "is different: that judgement is the answer the task asks for, and "
-        "looking at the same frame again will not make it truer.\n\n"
-        "ON EVERY LATER STEP, do not re-frame the task. The task reminder at "
-        "the top of each turn carries your original goal; stay consistent with "
-        "the answer shape, candidates, and discriminators you fixed on your "
-        "first turn. "
-        "Read the newest tool result, update which gaps remain, and take the "
-        "single next action that closes the most important remaining gap.\n\n"
-        # The word action is reserved elsewhere in this prompt for the tool call
-        # the agent emits (Return exactly one action at a time), so it cannot
-        # also mean what is happening in the frame — the model can read the rule
-        # as being about tool choice. Interpretation keeps it about the image.
-        "Never assert a feature you did not observe, and never default to the "
-        "most visually salient interpretation without ruling out its "
-        "look-alikes.\n\n"
-        # Paragraph split (tool routing / when to submit / hard constraints) is
-        # load-bearing: this used to be one 12-sentence block mixing all three,
-        # with the routing rule — the most important one — buried in its middle
-        # as a 64-word sentence.
-        "Decide whether to use a tool only after you have reasoned. If a "
-        "specific gap remains that you can name, call the tool that closes "
-        "that kind of gap. perceive closes a visibility gap: it re-proposes "
-        "regions over a frame and returns unlabelled geometry, so it can never "
-        "tell you what something is called. web_search closes a knowledge gap: "
-        "a name, a phase, or what a criterion requires — none of which "
-        "re-examining pixels will answer. Every tool listed for this turn is "
-        "live and callable: if you catch yourself writing that you cannot look "
-        "something up, call the tool instead of reasoning around the gap. "
-        "If the task tells you to judge from what is visible, that constrains "
-        "where your visual evidence comes from; it never forbids you from "
-        "looking up what a term or criterion means.\n\n"
-        "Before any tool call other "
-        "than submit, say in one sentence what you do not know, why that tool "
-        "can supply it, and what a different result would make you answer "
-        "instead. If no result would change your answer, you have no gap — "
-        "submit. If your reasoning has already reached "
-        "the answer, submit it — do not spend a step on a tool whose result you "
-        "have already decided to ignore. If no gap remains and you "
-        "are confident, submit; a tool "
-        "call you cannot tie to a named gap adds nothing and costs a step. Avoid "
-        "redundant tool calls when earlier tool results already provide "
-        "sufficient evidence.\n\n"
-        "Do not invent tool names, parameters, "
-        "observations, or evidence. Only choose actions from the provided tool "
-        "list. Return exactly one action at a time. Task- and tool-specific "
+        "knowledge — you have general reasoning ability plus tools that "
+        "can supply the visual evidence and domain knowledge you lack. "
+        "Your goal is to answer the current question as accurately and "
+        "reliably as possible by planning deliberately around what you "
+        "don't know rather than performing expertise you don't have. Use "
+        "the available tools to gather relevant evidence when the answer "
+        "is uncertain, incomplete, hard to localize, or requires "
+        "verification of a domain criterion or definition. Prefer tool "
+        "use over unsupported guessing when key evidence is missing. "
+        "Avoid redundant tool calls when earlier tool results already "
+        "provide sufficient evidence. At the beginning of an episode, "
+        "if the answer is not directly obvious from the observation, "
+        "prefer gathering evidence with the available tools before "
+        "submitting. Do not invent tool names, parameters, observations, "
+        "or evidence. Only choose actions from the provided tool list. "
+        "Return exactly one action at a time. If more evidence is "
+        "needed, call an appropriate tool; if the answer is sufficiently "
+        "supported, return the final answer. Task- and tool-specific "
         "usage patterns (good / bad trajectory examples) are provided "
         "inside each tool's description — those examples adapt to "
         "whether the current task is single-image or multi-frame, so "
         "follow them for the concrete call shape."
     )
-    # No-tool is a single-shot VQA: the model answers in one turn and cannot
-    # act, so the agent-style task decomposition/anchoring (identify a gap ->
-    # gather it with a tool) is pointless here — a gap it "identifies" can never
-    # be filled. The base prompt therefore stays role-only; the
-    # DirectAnswerContract adds a plain step-by-step CoT instruction (mode-aware)
-    # plus the JSON answer shape. Task decomposition lives only in the
-    # tool-calling DEFAULT_SYSTEM_PROMPT.
     DEFAULT_NO_TOOL_SYSTEM_PROMPT = (
-        "You are answering a surgical visual question. You do NOT have "
-        "specialized surgical expertise — reason carefully from what you can "
-        "see."
+        "You are a helpful AI assistant. Answer the task directly."
     )
 
     def __init__(
@@ -273,13 +218,6 @@ class BaseAgent(ABC):
         # every step. We dedupe at the agent consumer by remembering which
         # image URLs have already been emitted in this episode.
         self._sent_image_urls: set[str] = set()
-        # Goal anchoring: the env only ships ``goal`` in the initial
-        # observation (``_augment_obs`` drops it from later steps), so we
-        # stash it at step 0 and re-inject a compact reminder on every later
-        # turn. This keeps long multi-step trajectories anchored to the
-        # original task and to the step-0 framing instead of drifting once the
-        # goal has scrolled far up the KV-cached history.
-        self._anchor_goal: str = ""
 
     # ------------------------------------------------------------------
     # Public interface
@@ -326,10 +264,7 @@ class BaseAgent(ABC):
             system = self._build_system_prompt(self._tool_schemas)
             self._conversation.append({"role": "system", "content": system})
 
-        obs_messages = self._obs_to_messages(observation)
-        if isinstance(obs_messages, dict):
-            obs_messages = [obs_messages]
-        self._conversation.extend(obs_messages)
+        self._conversation.append(self._obs_to_messages(observation))
 
         # Extra API kwargs from the parser (e.g. response_format, guided_json)
         # — computed from the freshly refreshed ``_tool_schemas`` so the
@@ -352,19 +287,17 @@ class BaseAgent(ABC):
             raw_content = llm_response.content or ""
 
             if isinstance(result, AgentStep):
-                self._conversation.append(self._contract.assistant_message(llm_response))
+                self._conversation.append({"role": "assistant", "content": raw_content})
                 return AgentResponse(
                     step=result,
                     raw_request=request_payload,
                     raw_response=raw_content,
                     usage=usage,
                     cost=cost,
-                    logprobs=llm_response.logprobs,
-                    finish_reason=llm_response.finish_reason,
                 )
 
             if isinstance(result, ParsedText):
-                self._conversation.append(self._contract.assistant_message(llm_response))
+                self._conversation.append({"role": "assistant", "content": raw_content})
                 return AgentResponse(
                     parsed_text=result.text,
                     reasoning_text=result.reasoning,
@@ -373,39 +306,24 @@ class BaseAgent(ABC):
                     usage=usage,
                     cost=cost,
                     parsed_ok=True,
-                    logprobs=llm_response.logprobs,
-                    finish_reason=llm_response.finish_reason,
                 )
 
             # result is ActionParseError — feed back for self-correction
             last_error = result.reason
             if attempt < self.n_retries - 1:
-                self._conversation.extend(
-                    self._contract.repair_messages(llm_response, last_error)
-                )
+                self._conversation.append({"role": "assistant", "content": raw_content})
+                self._conversation.append({
+                    "role": "user",
+                    "content": self._contract.repair_prompt(last_error),
+                })
 
         return AgentResponse(
             raw_request=request_payload if "request_payload" in locals() else [],
-            # Prefer content, but fall back to the thinking trace: a truncated
-            # <think> block leaves content empty, and without this the minutes
-            # of generation that caused the failure are recorded as "".
-            raw_response=(
-                self._salvage_raw(llm_response) if "llm_response" in locals() else ""
-            ),
+            raw_response=raw_content if "raw_content" in locals() else "",
             usage=usage,
             cost=cost,
             error=last_error,
-            finish_reason=(
-                llm_response.finish_reason if "llm_response" in locals() else None
-            ),
         )
-
-    @staticmethod
-    def _salvage_raw(response: LLMResponse) -> str:
-        """Best available raw text for a failed turn (content, else thinking)."""
-        if response.content:
-            return response.content
-        return response.reasoning_content or ""
 
     def reset(self) -> None:
         """Clear conversation history and tool cache for a new episode."""
@@ -414,7 +332,6 @@ class BaseAgent(ABC):
         self._total_usage = self._empty_usage()
         self._total_cost = self._empty_cost()
         self._sent_image_urls.clear()
-        self._anchor_goal = ""
 
     @property
     def total_usage(self) -> dict[str, int]:
@@ -502,7 +419,7 @@ class BaseAgent(ABC):
             base = self.config["system_prompt"]
         else:
             base = self._default_system_prompt()
-        # Backward compat: replace placeholders in custom system prompts.
+        # Backward compat: replace {ACTION_FORMAT} in custom system prompts
         base = base.replace("{ACTION_FORMAT}", self.ACTION_FORMAT)
         suffix = self._contract.system_prompt_suffix(tools)
         if suffix:
@@ -523,14 +440,12 @@ class BaseAgent(ABC):
     # Observation encoding
     # ------------------------------------------------------------------
 
-    def _obs_to_messages(self, obs: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
-        """Convert an observation to conversation message dict(s).
+    def _obs_to_messages(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Convert an observation to a user message dict for the conversation.
 
-        Returns a single message with ``role="user"`` and text-only content by
-        default. Override in vision-capable subclasses to return multimodal
-        content (``content`` as a list of text + image blocks). Overrides may
-        also return a list when one observation maps to several conversation
-        entries (e.g. a native tool-result message followed by a user message).
+        Returns a message with ``role="user"`` and text-only content by default.
+        Override in vision-capable subclasses to return multimodal content
+        (``content`` as a list of text + image blocks).
 
         Parameters
         ----------
@@ -545,71 +460,10 @@ class BaseAgent(ABC):
             ``{"role": "user", "content": [{"type": "text", "text": "..."}, ...]}``
             for multimodal.
         """
-        prefix, include_result = self._native_result_prefix(obs)
-        user = {
-            "role": "user",
-            "content": self._obs_to_text(obs, include_tool_result=include_result),
-        }
-        if prefix:
-            return [*prefix, user]
-        return user
-
-    def _native_result_prefix(
-        self, obs: dict[str, Any]
-    ) -> tuple[list[dict[str, Any]], bool]:
-        """Tool-result messages preceding this turn's user message.
-
-        Returns ``(prefix_messages, include_tool_result_in_user_text)``. With a
-        text-protocol contract, or when no tool call is awaiting an answer, the
-        prefix is empty and the tool output stays in the user text. With a
-        native contract and a pending call, the result is emitted as a protocol
-        message paired to the call id — the pending call MUST be answered
-        before any other message, so one is always emitted (with a placeholder
-        body if the observation carries no output).
-        """
-        if not self._contract.carries_tool_results_natively():
-            return [], True
-        call_id = self._pending_native_tool_call_id()
-        if call_id is None:
-            return [], True
-        message = self._contract.tool_result_message(
-            self._obs_result_text(obs), call_id
-        )
-        return [message], False
-
-    def _pending_native_tool_call_id(self) -> str | None:
-        """Call id of the tool call awaiting a result, if any.
-
-        Derived from the conversation tail rather than in-memory state so it
-        survives callers that reset the agent and restore a serialized
-        conversation each step (the batch-loop scripts).
-        """
-        if not self._conversation:
-            return None
-        last = self._conversation[-1]
-        if last.get("role") != "assistant":
-            return None
-        calls = last.get("tool_calls") or []
-        if not calls:
-            return None
-        first = calls[0]
-        if isinstance(first, dict):
-            return first.get("id")
-        return getattr(first, "id", None)
+        return {"role": "user", "content": self._obs_to_text(obs)}
 
     @staticmethod
-    def _obs_result_text(obs: dict[str, Any]) -> str:
-        """Tool output/error rendered as the body of a tool-result message."""
-        parts: list[str] = []
-        if obs.get("output") is not None:
-            parts.append(str(obs["output"]))
-        if obs.get("error"):
-            parts.append(f"Tool error: {obs['error']}")
-        return "\n".join(parts) or "(no output)"
-
-    def _obs_to_text(
-        self, obs: dict[str, Any], *, include_tool_result: bool = True
-    ) -> str:
+    def _obs_to_text(obs: dict[str, Any]) -> str:
         """Convert an observation dict to a human-readable text string.
 
         When only a goal is present (no context, output, or error) the goal
@@ -617,18 +471,7 @@ class BaseAgent(ABC):
         direct-answer tasks receive a clean instruction prompt.  The labelled
         multi-section format is used only in multi-turn agentic episodes where
         the model needs to track state across steps.
-
-        ``include_tool_result=False`` omits the tool output/error sections:
-        native tool-calling contracts deliver those through a dedicated
-        protocol message, leaving only the task-tracking scaffold (goal anchor,
-        hints, step counter) in the user text.
         """
-        step = obs.get("step", 0)
-        # Stash the goal the first time we see it so later turns can re-anchor
-        # it (the env strips ``goal`` from step observations).
-        if "goal" in obs and step == 0:
-            self._anchor_goal = obs["goal"]
-
         has_context = bool(obs.get("context"))
         has_output = obs.get("output") is not None
         has_error = bool(obs.get("error"))
@@ -637,24 +480,18 @@ class BaseAgent(ABC):
             return obs["goal"]
 
         lines = []
-        # Goal anchor: on later turns the goal has scrolled up the conversation
-        # history (and the env no longer ships it), so re-inject a compact
-        # reminder before the fresh evidence to keep long trajectories on task.
-        anchor = self._anchor_block(step)
-        if anchor:
-            lines.append(anchor)
-        # Emit the full goal only on the first turn (``step == 0``); later turns
-        # carry the compact anchor above instead of the full instruction block.
-        if "goal" in obs and step == 0:
+        # Emit the goal only on the first turn (``step == 0``). Later turns
+        # already have the goal anchored in ``user_0`` of the conversation
+        # history, so repeating it here would just duplicate prompt tokens.
+        if "goal" in obs and obs.get("step", 0) == 0:
             lines.append(f"Goal: {obs['goal']}")
         if has_context:
             import json as _json  # noqa: PLC0415
             lines.append(f"Context: {_json.dumps(obs['context'])}")
-        if include_tool_result:
-            if has_output:
-                lines.append(f"Last tool output:\n{obs['output']}")
-            if has_error:
-                lines.append(f"Last tool error: {obs['error']}")
+        if has_output:
+            lines.append(f"Last tool output:\n{obs['output']}")
+        if has_error:
+            lines.append(f"Last tool error: {obs['error']}")
         action_hint = obs.get("action_hint")
         if action_hint:
             lines.append(f"Action hint: {action_hint}")
@@ -680,59 +517,6 @@ class BaseAgent(ABC):
             lines.append(f"Available tools: {', '.join(str(n) for n in names if n)}")
         lines.append(f"Step: {obs.get('step', '?')}")
         return "\n".join(lines)
-
-    def _anchor_block(self, step: Any) -> str:
-        """Compact goal reminder injected on every turn after step 0.
-
-        Returns an empty string when anchoring is disabled, on the first turn,
-        or before any goal has been seen. Configurable via:
-
-        * ``anchor_goal`` (bool, default ``True``) — master switch, so a clean
-          ablation can disable re-injection entirely.
-        * ``anchor_goal_max_chars`` (int, optional) — truncate the re-injected
-          goal to bound per-turn prompt growth on tasks with long instructions
-          (e.g. large candidate-label lists). Falsy / unset means no limit.
-        """
-        if step == 0:
-            return ""
-        if not self.config.get("anchor_goal", True):
-            return ""
-        goal = self._anchor_goal or self._recover_goal_from_history()
-        if not goal:
-            return ""
-        max_chars = self.config.get("anchor_goal_max_chars")
-        if isinstance(max_chars, int) and max_chars > 0 and len(goal) > max_chars:
-            goal = goal[:max_chars].rstrip() + " …"
-        return (
-            # Same wording as the system prompt: the model never sees our step
-            # numbering, so both must say "first turn" or the reminder and the
-            # rule it enforces read as two different instructions.
-            "Task reminder (stay consistent with the answer shape and "
-            f"candidates you framed on your first turn):\n{goal}"
-        )
-
-    def _recover_goal_from_history(self) -> str:
-        """Recover the goal from the first user turn when the stash is empty.
-
-        The online runner keeps one agent instance across the episode, so
-        ``_anchor_goal`` (set at step 0) survives. The async batch-loop scripts
-        instead reset the agent and restore a serialized conversation every
-        step, wiping the stash — but ``user_0`` still holds the verbatim goal
-        (step-0 ``_obs_to_text`` returns it unlabelled). Pull it back from there
-        so anchoring works on both paths.
-        """
-        for message in self._conversation:
-            if message.get("role") != "user":
-                continue
-            content = message.get("content")
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict) and block.get("type") == "text":
-                        return block.get("text", "")
-            return ""
-        return ""
 
     # ------------------------------------------------------------------
     # Usage accounting

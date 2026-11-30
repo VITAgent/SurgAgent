@@ -1,0 +1,8 @@
+This frame was captured during {surgery_type}. Identify every distinct surgical action visible in this frame. One or multiple actions may apply. Choose labels only from the following list:
+{labels}
+Use the label text exactly as written.
+
+Respond with a JSON array of label strings, for example:
+  ["grasp", "hold"]
+
+If no action is visible in the frame, return an empty array `[]`. Do not write the word `"none"` or any other placeholder — use `[]`.

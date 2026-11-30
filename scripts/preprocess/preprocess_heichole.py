@@ -51,8 +51,10 @@ Then run once (dataset root, with ``Annotations/Action|Phase|Instrument|Skill/``
         --output-root data \\
         --debug
 
-The 80/20 split is fixed: every 5th video (sorted, 0-indexed) → test, giving
-4 test / 20 train out of the 24 publicly-released videos.
+The split is fixed and matches SurgKnowBench: the 24 publicly released videos
+are sorted by id string and every second one (odd 0-indexed position) is held
+out as test, giving 12 test / 12 train (test = Hei-Chole2, 3, 5, 7, 9, 10, 12,
+14, 16, 18, 21, 23).
 
 Legacy layout: all ``Hei-CholeXX_*.csv`` directly under ``--source-dir`` (no ``Annotations/``) still works.
 
@@ -70,6 +72,9 @@ import re
 import sys
 from pathlib import Path
 from typing import Any, TextIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
 
 # Task levels (HeiChole): align naming with CholecT50-style L1/L2; skill = L4.
 TASK_LEVEL_TOOL = "L1"
@@ -608,22 +613,16 @@ def _export_labels_and_templates(output_root: Path) -> None:
     labels_dir.mkdir(parents=True, exist_ok=True)
     tmpl_dir.mkdir(parents=True, exist_ok=True)
 
-    (labels_dir / "phase_recognition.txt").write_text(
-        "\n".join(PHASE_NAMES) + "\n", encoding="utf-8"
-    )
-    (labels_dir / "tool_detection.txt").write_text(
-        "\n".join(TOOL_NAMES) + "\n", encoding="utf-8"
-    )
-    (labels_dir / "action_recognition.txt").write_text(
-        "\n".join(ACTION_NAMES) + "\n", encoding="utf-8"
-    )
+    write_unless_exists(labels_dir / "phase_recognition.txt", "\n".join(PHASE_NAMES) + "\n")
+    write_unless_exists(labels_dir / "tool_detection.txt", "\n".join(TOOL_NAMES) + "\n")
+    write_unless_exists(labels_dir / "action_recognition.txt", "\n".join(ACTION_NAMES) + "\n")
     # Skill tasks: placeholder so {labels} can list dimension names if templates change
     skill_label_txt = "\n".join(SKILL_KEYS) + "\n"
     for t in SKILL_TASKS:
-        (labels_dir / f"{t}.txt").write_text(skill_label_txt, encoding="utf-8")
+        write_unless_exists(labels_dir / f"{t}.txt", skill_label_txt)
 
     for task, tpl in GOAL_TEMPLATES.items():
-        (tmpl_dir / f"{task}.txt").write_text(tpl.strip() + "\n", encoding="utf-8")
+        write_unless_exists(tmpl_dir / f"{task}.txt", tpl.strip() + "\n")
 
 
 def _truncate_skill_jsonls(output_root: Path, split: str) -> None:
@@ -719,8 +718,8 @@ def main() -> int:
     fp = args.frames_path_prefix.strip().rstrip("/")
 
     for split in ("train", "test"):
-        # Fixed 80/20 split: every 5th video (sorted, 0-indexed) → test; rest → train
-        split_vids = [v for i, v in enumerate(videos) if (i % 5 == 4) == (split == "test")]
+        # Fixed SurgKnowBench split: odd positions of the sorted video list → test.
+        split_vids = [v for i, v in enumerate(videos) if (i % 2 == 1) == (split == "test")]
         print(f"  Split={split}: {len(split_vids)} videos")
 
         total_counts: dict[str, int] = {t: 0 for t in FRAME_TASKS + SKILL_TASKS}

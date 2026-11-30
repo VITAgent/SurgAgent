@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT  # noqa: E402
 from surgagent.knowledge_base.ingest.table_image_backfill import (  # noqa: E402
     DEFAULT_SOURCE_ORDER,
     export_markdown_versions,
@@ -49,7 +50,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    root = args.root if args.root is not None else Path("/Volumes/Samsung SSD-Bachelorarbeit/Research_data")
+    root = args.root if args.root is not None else SSD_DATA_ROOT
     sources = tuple(args.sources) if args.sources else DEFAULT_SOURCE_ORDER
     if args.write_markdown_versions:
         manifest = export_markdown_versions(

@@ -4,7 +4,7 @@ The KB ingest pipeline converts raw medical documents (guidelines, StatPearls ar
 
 ## Data Sources
 
-| Source | Count | Format | Location on SSD |
+| Source | Count | Format | Location under the parsed-source root |
 |--------|-------|--------|-----------------|
 | SAGES Guidelines | ~47 | PDF (MinerU-parsed) | `sages_guidelines_hybrid/` |
 | TG18 Guidelines | ~11 | PDF (MinerU-parsed) | `tg18_guidelines_hybrid/` |
@@ -13,9 +13,10 @@ The KB ingest pipeline converts raw medical documents (guidelines, StatPearls ar
 | Vanderbilt Open Manual of Surgery | ~100 | PDF (MinerU-parsed) | `open_manual_surgery_hybrid/` |
 | CholecT50 Case Library | 4 | JSONL | `data/cholect50/` (local) |
 
-All MinerU-parsed sources live on the external SSD at:
+All MinerU-parsed sources live under the parsed-source root, set with
+`SURGAGENT_SSD_DATA_ROOT` (default `kb_source_collection/kb_pipeline/parsed/`):
 ```
-/Volumes/Samsung SSD-Bachelorarbeit/Research_data/
+$SURGAGENT_SSD_DATA_ROOT/
 ```
 
 Each source directory contains per-document subdirectories with:
@@ -26,7 +27,7 @@ Each source directory contains per-document subdirectories with:
 ## Pipeline Stages
 
 ### Stage 1 — Classification
-Discovers sources on the SSD and assigns ingest routes.
+Discovers sources under the parsed-source root and assigns ingest routes.
 
 ```python
 from surgagent.knowledge_base.ingest import classify_sources
@@ -65,7 +66,7 @@ run_stage4_chunking()
 ### Stage 5 — Embedding
 Dense embeddings for each chunk via the encoder registry at
 `configs/kb/embedding_models.yaml`. Default: **jina-embeddings-v4** (2048d),
-selected by the #83 ablation. Switch encoders by passing
+selected by the embedding-model ablation. Switch encoders by passing
 `--model <registry_key>` to the CLI or editing the config —
 11 encoders are available (medcpt 768d, bge-large/base, e5-large-v2,
 gte-large, nomic-embed-text-v1.5, all-mpnet-base-v2, jina-v3, jina-v4,
@@ -157,8 +158,8 @@ kb_v2/
 
 To re-parse all documents with MinerU (e.g. with a different backend):
 
-1. Start the MinerU server on the GPU cluster (see `scripts/madeira_tunnel_howto.txt`)
-2. Open the SSH tunnel to the worker node
+1. Start the MinerU server on a GPU host: `python scripts/start_mineru_server.py`
+2. If the host is remote, forward its port (`ssh -L 8888:localhost:8888 <user>@<gpu-host>`)
 3. Run the batch parser:
 
 ```bash

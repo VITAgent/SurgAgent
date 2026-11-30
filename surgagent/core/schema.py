@@ -460,17 +460,11 @@ class ActionCall:
         Parameters to pass to the tool.
     raw : str
         Raw LLM text before parsing (kept for debugging).
-    call_id : str | None
-        Provider-assigned tool-call id when the action came from a native
-        tool-calling response. Used to pair the tool result message with the
-        call that requested it; ``None`` for text-protocol parses. Like
-        ``raw``, this is transport metadata and stays out of :meth:`to_dict`.
     """
 
     action: str = ""
     params: dict[str, Any] = field(default_factory=dict)
     raw: str = ""
-    call_id: str | None = None
 
     # ------------------------------------------------------------------
     # Parsing
@@ -812,14 +806,6 @@ class StepRecord:
     error: str = ""
     tool_error: str = ""
     tool_metadata: dict[str, Any] = field(default_factory=dict)
-    # Per-generated-token logprobs for this step in tau2-uq-artifacts shape,
-    # when captured. Serialized as ``token_logprobs`` in the episodic JSONL.
-    logprobs: list[dict[str, Any]] | None = None
-    # ``finish_reason`` of the accepted generation for this step: "stop",
-    # "length" (truncated), etc. Lets a truncated turn be counted directly
-    # rather than inferred from repair strings. ``None`` when the backend did
-    # not report it.
-    finish_reason: str | None = None
 
     @property
     def done(self) -> bool:
@@ -853,8 +839,6 @@ class StepRecord:
             "error": self.error,
             "tool_error": self.tool_error,
             "tool_metadata": self.tool_metadata,
-            "token_logprobs": self.logprobs,
-            "finish_reason": self.finish_reason,
         }
         return out
 
