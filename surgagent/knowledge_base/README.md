@@ -97,4 +97,6 @@ results = kb.retrieve("criteria for the critical view of safety", source_type="g
 
 `retrieve()` filters by `source_type`, fuses dense (text and image vectors) and BM25 rankings with reciprocal rank fusion, reranks the top 30 with `jina-reranker-v2-base-multilingual`, and returns the best chunk. See [`docs/retrieve_pipeline.md`](../../docs/retrieve_pipeline.md) for the tool contract and per-episode budget. Set `QDRANT_URL` to share one Qdrant server across agent processes, and `SURGAGENT_KB_INDEX_PATH` to the index directory holding `bm25_tokens.json` if it is not at the default location. A populated collection without its BM25 sidecar is rejected, because retrieval is always hybrid.
 
+SurgWiki-Open is SurgWiki without the commercial reference textbooks (`source_id` `books`). Build the index without them, or run condition `C2-Open`, which excludes them at query time. The other retrieval ablations are conditions as well (`C2-Budget1`, `C2-Budget3`, `C2-NoCase`, see [`docs/retrieve_pipeline.md`](../../docs/retrieve_pipeline.md) §8).
+
 `search()` returns a top-K weighted hybrid and backs the embedding-model evaluation (`scripts/run_embedding_ablation.py`, `surgagent/knowledge_base/eval/`).

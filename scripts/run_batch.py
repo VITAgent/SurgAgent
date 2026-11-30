@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import envs  # noqa: F401 – registers built-in environments
 
+from configs import CONDITIONS
 from surgagent.benchmark.base import BenchmarkConfig
 from surgagent.runners.batch import BatchRunner
 from surgagent.utils.logging import get_logger
@@ -547,10 +548,11 @@ def parse_args():
     p.add_argument(
         "--condition",
         default="C1",
-        choices=["C0", "C1", "C2", "C3", "C4", "C-Full", "C2R"],
+        choices=list(CONDITIONS),
         help=(
             "Condition profile. C0 = no-tool baseline (single-step direct answer); "
-            "C1 = perceive tool only; C2/C4/C-Full = perceive + lookup with different KB variants; "
+            "C1 = perceive tool only; C2/C4/C-Full = perceive + retrieve over the SurgWiki KB; "
+            "C2-Open/C2-Budget1/C2-Budget3/C2-NoCase = retrieval ablations of C2; "
             "C3 = perceive + web_search (open web, no KB); "
             "C2R = retrieve + submit only (no perceive)."
         ),

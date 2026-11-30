@@ -79,6 +79,9 @@ DEFAULT_RETRIEVAL: dict[str, Any] = {
     "prefetch_bm25":    100,
     "rrf_k":            60,
     "rerank_top_n":     30,
+    # Source ids removed from every retrieve() pool, e.g. ["books"] for
+    # SurgWiki-Open (the corpus without commercial reference textbooks).
+    "exclude_source_ids": [],
 }
 
 
@@ -341,6 +344,9 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         self._prefetch_bm25 = int(retrieval["prefetch_bm25"])
         self._rrf_k = int(retrieval["rrf_k"])
         self._rerank_top_n = int(retrieval["rerank_top_n"])
+        self._exclude_source_ids: tuple[str, ...] = tuple(
+            _split_pipe(retrieval.get("exclude_source_ids"))
+        )
 
         # Reranker config (lazy-loaded — model only built on first use).
         self.rerank_model_key: str | None = (
@@ -748,7 +754,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         if self._record_count == 0:
             return []
 
-        qdrant_filter = self._build_qdrant_filter({"source_type": source_type})
+        qdrant_filter = self._source_filter(source_type)
 
         # ---------- 1. dense text/image top-N₁ (filter applied at Qdrant) ----------
         dense_rankings, payloads_by_uid, point_id_by_uid = self._dense_rankings(
@@ -1184,7 +1190,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         if source_type in cache:
             return cache[source_type]
 
-        qdrant_filter = self._build_qdrant_filter({"source_type": source_type})
+        qdrant_filter = self._source_filter(source_type)
         rows: list[int] = []
         offset = None
         while True:
@@ -1206,12 +1212,25 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         cache[source_type] = np.asarray(sorted(set(rows)), dtype=np.int64)
         return cache[source_type]
 
+    def _source_filter(self, source_type: str):
+        """Qdrant filter for the retrieve() pool of one source.
+
+        Shared by the dense and the BM25 pass so both rank exactly the same
+        chunks; honours ``exclude_source_ids`` (e.g. SurgWiki-Open).
+        """
+        filters: dict[str, Any] = {"source_type": source_type}
+        excluded = getattr(self, "_exclude_source_ids", ())
+        if excluded:
+            filters["exclude_source_id"] = list(excluded)
+        return self._build_qdrant_filter(filters)
+
     def _build_qdrant_filter(self, filters: dict[str, Any] | None):
         if not filters:
             return None
         from qdrant_client.http import models as qmodels
 
         must: list[Any] = []
+        must_not: list[Any] = []
         for key, value in filters.items():
             if key in {"procedure", "phase"}:
                 values = _split_pipe(value)
@@ -1256,7 +1275,17 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                         range=qmodels.Range(lte=str(value)),
                     )
                 )
-        return qmodels.Filter(must=must) if must else None
+            elif key == "exclude_source_id":
+                values = _split_pipe(value)
+                if values:
+                    must_not.append(
+                        qmodels.FieldCondition(
+                            key="source_id", match=qmodels.MatchAny(any=values)
+                        )
+                    )
+        if not must and not must_not:
+            return None
+        return qmodels.Filter(must=must or None, must_not=must_not or None)
 
     def _payload_to_unit(
         self,

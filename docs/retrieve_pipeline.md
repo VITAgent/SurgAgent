@@ -135,12 +135,13 @@ perspective. This is the explicit triangulation pattern.
 ```
 per source_type:  ≤ 2 calls
 total per episode: no explicit cap (4 sources × 2 = 8 max)
-within same source: 2nd call's query must be materially different
-                    from the 1st (cosine similarity < 0.95 over the
-                    KB's jina-v4 encoder)
+within same source: a later call's query must be materially different
+                    from every earlier one (cosine similarity < 0.95
+                    over the KB's jina-v4 encoder)
 ```
 
-Constants live in `envs/surgagentgym/env.py`:
+Defaults live in `envs/surgagentgym/env.py`; a condition can override the
+per-source budget and the enabled sources (see §8):
 
 ```python
 MAX_RETRIEVE_CALLS_PER_SOURCE: int = 2
@@ -247,7 +248,7 @@ the agent *which* rule fired, *current usage*, and *what to do next*.
 ## 8. Configuration knobs
 
 Lives in each retrieve-enabled condition YAML
-(`configs/conditions/{C2,C4,C-Full}.yaml`) under `retrieval:`:
+(`configs/conditions/*.yaml`) under `retrieval:`:
 
 ```yaml
 retrieval:
@@ -257,10 +258,24 @@ retrieval:
   prefetch_bm25:     100                 # BM25 top-N before fusion
   rrf_k:             60                  # RRF dampening constant
   rerank_top_n:      30                  # docs sent to cross-encoder
+  # optional, used by the ablation conditions:
+  exclude_source_ids: [books]            # drop source ids from every pool
+  max_calls_per_source: 2                # per-source retrieve() budget
+  source_types: [guideline, textbook, tutorial_video, case_record]
 ```
 
-Defaults mirror `DEFAULT_RETRIEVAL` in `qdrant_kb.py` so omitting the
-block in a condition YAML still gives you the standard pipeline.
+Defaults mirror `DEFAULT_RETRIEVAL` in `qdrant_kb.py` and the constants in
+`env.py`, so omitting a key still gives you the standard pipeline. The
+retrieval ablations are ready-made conditions:
+
+| Condition | Change vs. C2 |
+|---|---|
+| `C2-Open` | SurgWiki-Open: `exclude_source_ids: [books]` (no commercial reference textbooks) |
+| `C2-Budget1` / `C2-Budget3` | `max_calls_per_source: 1` / `3` |
+| `C2-NoCase` | `source_types` without `case_record` |
+
+The tool description and schema follow `source_types` and
+`max_calls_per_source`; with the defaults they are unchanged.
 
 ---
 
