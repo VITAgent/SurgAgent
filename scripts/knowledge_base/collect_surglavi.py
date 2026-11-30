@@ -58,37 +58,9 @@ def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 
-def load_exclude_ids(exclude_ids_file: Path | None) -> set[str]:
-    """Load YouTube IDs to exclude from a newline-delimited text file."""
-    if not exclude_ids_file or not exclude_ids_file.exists():
-        return set()
-    ids: set[str] = set()
-    with exclude_ids_file.open(encoding="utf-8") as f:
-        for line in f:
-            vid_id = line.strip()
-            if vid_id and not vid_id.startswith("#"):
-                ids.add(vid_id)
-    return ids
-
-
-def collect_gensurgery_ids(gensurgery_lists_dir: Path) -> set[str]:
-    """Extract all YouTube IDs from GenSurgery URL list txt files."""
-    ids: set[str] = set()
-    if not gensurgery_lists_dir.exists():
-        return ids
-    yt_re = re.compile(r"(?:youtu\.be/|[?&]v=)([A-Za-z0-9_-]{11})")
-    for txt in gensurgery_lists_dir.glob("*.txt"):
-        for line in txt.read_text(encoding="utf-8").splitlines():
-            m = yt_re.search(line)
-            if m:
-                ids.add(m.group(1))
-    return ids
-
-
 def generate_url_lists(
     surglavi_data_dir: Path,
     lists_dir: Path,
-    exclude_ids: set[str] | None = None,
 ) -> int:
     """Read CSVs, filter, write one txt per procedure type. Returns total URL count."""
     videos_csv = surglavi_data_dir / "ide_exports" / "videos.csv"
@@ -98,8 +70,6 @@ def generate_url_lists(
         raise FileNotFoundError(f"videos.csv not found: {videos_csv}")
     if not captions_csv.exists():
         raise FileNotFoundError(f"captions.csv not found: {captions_csv}")
-
-    exclude_ids = exclude_ids or set()
 
     # Load videos index
     videos: dict[str, dict] = {}
@@ -118,26 +88,21 @@ def generate_url_lists(
             ):
                 filtered_ids.add(row["video_id"])
 
-    # Group by procedure type, skipping excluded IDs
+    # Group by procedure type
     by_procedure: dict[str, list[str]] = defaultdict(list)
-    missing = excluded = 0
+    missing = 0
     for vid_id in sorted(filtered_ids):
         info = videos.get(vid_id)
         if not info or not info.get("youtube_id"):
             missing += 1
             continue
         yt_id = info["youtube_id"]
-        if yt_id in exclude_ids:
-            excluded += 1
-            continue
         procedure = info.get("procedure_type") or "Unknown"
         url = f"https://www.youtube.com/watch?v={yt_id}"
         by_procedure[procedure].append(url)
 
     if missing:
         print(f"WARNING: {missing} filtered video_ids have no youtube_id — skipped")
-    if excluded:
-        print(f"Excluded {excluded} videos already present in GenSurgery")
 
     lists_dir.mkdir(parents=True, exist_ok=True)
     for old_txt in lists_dir.glob("*.txt"):
@@ -160,7 +125,7 @@ def generate_url_lists(
 
 
 # ---------------------------------------------------------------------------
-# Helpers (shared with collect_gensurgery.py)
+# Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -306,15 +271,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Where to write JSON statistics",
     )
     parser.add_argument(
-        "--exclude-gensurgery-dir",
-        default="../../raw_data/knowledge_base/gensurgery/videos_to_download",
-        help=(
-            "Folder containing GenSurgery URL txt files. YouTube IDs present there "
-            "are excluded from the SurgLaVi download to avoid duplicate media. "
-            "Use an empty string to disable."
-        ),
-    )
-    parser.add_argument(
         "--regenerate-urls",
         action="store_true",
         default=False,
@@ -406,21 +362,10 @@ def main() -> None:
         created_at.strftime("%Y%m%d_%H%M%S"),
     )
 
-    # Exclude GenSurgery-overlap IDs from downloads; canonical SurgLaVi can
-    # still see local copies via symlinks under raw_data/knowledge_base/surglavi/videos.
-    exclude_ids: set[str] = set()
-    if args.exclude_gensurgery_dir:
-        gensurgery_lists_dir = resolve_path(args.exclude_gensurgery_dir, script_dir)
-        exclude_ids = collect_gensurgery_ids(gensurgery_lists_dir)
-        if exclude_ids:
-            print(f"Loaded {len(exclude_ids)} GenSurgery IDs to exclude from {gensurgery_lists_dir}")
-        else:
-            print(f"WARNING: no GenSurgery IDs found in {gensurgery_lists_dir}")
-
     # Generate URL lists if needed
     existing_txts = sorted(lists_dir.glob("*.txt")) if lists_dir.exists() else []
     if not existing_txts or args.regenerate_urls:
-        generate_url_lists(surglavi_dir, lists_dir, exclude_ids=exclude_ids)
+        generate_url_lists(surglavi_dir, lists_dir)
     else:
         print(f"Found {len(existing_txts)} existing URL list files in {lists_dir} — skipping generation")
         print("  (pass --regenerate-urls to rebuild from CSVs)")

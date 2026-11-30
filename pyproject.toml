@@ -76,24 +76,25 @@ server = [
     "pydantic>=2.0.0",
 ]
 
-# Knowledge base retrieval (Qdrant dense + local BM25)
+# Knowledge base retrieval (Qdrant dense + local BM25). jina-embeddings-v4
+# loads task-specific LoRA adapters through peft; open-clip-torch backs the
+# image encoder of the lightweight in-memory backend (surgknow.KnowledgeBase).
 kb = [
     "qdrant-client>=1.12.0",
     "sentence-transformers>=2.2.0",
+    "peft>=0.15.2",
     "rank-bm25>=0.2.2",
     "open-clip-torch>=2.20.0,<3.0",
 ]
 
-# ASR draft subtitle generation
-asr = [
-    "faster-whisper>=1.0",
-]
-
-# KB ingest pipeline (layout-aware PDF parsing + embedding)
+# KB ingest pipeline. PDFs are parsed by a MinerU server
+# (scripts/start_mineru_server.py, installed separately on the GPU machine);
+# docling is the local fallback parser when MINERU_SERVER_URL is unset.
 kb-ingest = [
     "surgagent[kb]",
     "docling>=2.0",
     "beautifulsoup4>=4.12",
+    "lxml>=4.9",
 ]
 
 # Optional multimodal table-image embeddings (ColPali)
@@ -113,7 +114,7 @@ dev = [
 
 # Everything
 all = [
-    "surgagent[anthropic,hf-quant,vllm,parallel,kb,asr,dev]",
+    "surgagent[anthropic,hf-quant,vllm,parallel,kb,dev]",
 ]
 
 [project.scripts]

@@ -173,8 +173,8 @@ def _build_narrative(query: str, source_type: str, results: list) -> str:
 class RetrieveTool(BaseTool):
     """Single unified knowledge-retrieval tool exposed to the agent.
 
-    Design (advisor decision on #108)
-    ---------------------------------
+    Design
+    ------
     * ``query``          semantic search target against the KB.
     * ``knowledge_type`` required epistemic declaration. Logged as an
                          observable signal of agent cognition but has

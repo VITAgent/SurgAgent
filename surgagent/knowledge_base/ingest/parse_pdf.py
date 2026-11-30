@@ -1095,11 +1095,10 @@ def parse_document(
     1. **MinerU server** -- when ``MINERU_SERVER_URL`` is set in the
        environment.  The PDF is sent to the remote server via HTTP and the
        response is converted to ParsedElement objects locally.  Start the
-       server with ``scripts/start_mineru_server.py``; open the SSH tunnel
-       to aranuka before setting the variable::
+       server with ``scripts/start_mineru_server.py`` (forward the port if
+       it runs on another machine) before setting the variable::
 
-           ssh -L 8881:localhost:8881 -p 54321 ra74xew@aranuka.plai.ifi.lmu.de
-           export MINERU_SERVER_URL=http://localhost:8881
+           export MINERU_SERVER_URL=http://localhost:8888
 
     2. **Local Docling** -- when ``MINERU_SERVER_URL`` is not set.  Requires
        ``pip install docling``.  Raises ``ImportError`` if not installed.

@@ -300,6 +300,7 @@ def test_remote_embedder_posts_image_payload(
 
 
 def test_jina_v4_image_batch_uses_shared_dim_and_normalizes(tmp_path: Path) -> None:
+    pytest.importorskip("torch")  # encode_image_batch stacks tensors with torch
     from PIL import Image
 
     spec = load_registry()["jina-v4"]

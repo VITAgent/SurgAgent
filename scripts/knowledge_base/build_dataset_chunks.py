@@ -11,7 +11,10 @@ skipped cleanly.
 
 Output JSONL rows carry ``VideoContent``-compatible fields (``url``, ``start_sec``,
 ``end_sec``, ``transcript``, ``frame_ids``) and are ingested via
-``surgagent.knowledge_base.ingest.pipeline`` with ``SourceType.CASE_RECORD``.
+``scripts/ingest_legacy_kb.py`` as ``case_record`` chunks.
+
+Relative paths are resolved against the repository root, so the script can be
+run from any working directory.
 
 Examples:
     # Dry-run on at most 5 videos per frame-level task / 5 rows per interval task
@@ -31,6 +34,8 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # ---------------------------------------------------------------------------
 # Answer normalisation (used as deduplication key)
@@ -464,13 +469,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--data-root",
-        default="../../data",
-        help="Root of the data directory (contains cholect50/, heichole/, etc.)",
+        default="data",
+        help=(
+            "Root of the data directory (contains cholect50/, heichole/, etc.); "
+            "relative paths are resolved against the repository root"
+        ),
     )
     parser.add_argument(
         "--output-dir",
-        default="../../raw_data/knowledge_base/chunks/case_record",
-        help="Directory to write *_chunks.jsonl and build_stats.json",
+        default="raw_data/knowledge_base/chunks/case_record",
+        help=(
+            "Directory to write *_chunks.jsonl and build_stats.json; relative "
+            "paths are resolved against the repository root"
+        ),
     )
     parser.add_argument(
         "--limit",
@@ -488,7 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _resolve_path(path_str: str) -> Path:
     p = Path(path_str).expanduser()
-    return p if p.is_absolute() else p.resolve()
+    return p if p.is_absolute() else (_REPO_ROOT / p).resolve()
 
 
 def run(args: argparse.Namespace) -> None:

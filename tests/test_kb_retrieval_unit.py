@@ -520,9 +520,8 @@ class TestQdrantDensePool:
     def test_queries_text_and_image_vectors_when_available(self):
         kb = self._kb_shell(has_image_vector=True)
 
-        ids, payloads, dense_scores = kb._dense_multi_query_pool(
-            text_queries=["cvs diagram"],
-            hyde_text="",
+        ids, payloads, dense_scores = kb._dense_pool(
+            "cvs diagram",
             qdrant_filter=None,
             prefetch_depth=10,
         )
@@ -535,9 +534,8 @@ class TestQdrantDensePool:
     def test_skips_image_vector_when_collection_has_none(self):
         kb = self._kb_shell(has_image_vector=False)
 
-        kb._dense_multi_query_pool(
-            text_queries=["cvs"],
-            hyde_text="",
+        kb._dense_pool(
+            "cvs",
             qdrant_filter=None,
             prefetch_depth=10,
         )

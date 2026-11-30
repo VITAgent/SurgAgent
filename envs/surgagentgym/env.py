@@ -250,7 +250,7 @@ class KBConfig:
     index_path: str | None = None
     qdrant_url: str | None = None
     collection_name: str | None = None
-    # Retrieval pipeline overrides (RRF + jina rerank + diversify). Read
+    # Retrieval pipeline overrides (RRF + jina rerank). Read
     # from the condition YAML's ``retrieval:`` block; ``None`` falls back
     # to the defaults baked into ``QdrantKnowledgeBase`` (see
     # ``DEFAULT_RETRIEVAL`` in ``surgagent/knowledge_base/qdrant_kb.py``).

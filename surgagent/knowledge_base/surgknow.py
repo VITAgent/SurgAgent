@@ -19,13 +19,15 @@ from surgagent.knowledge_base.base import BaseKnowledgeBase
 logger = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+# Vector sizes of the lightweight in-memory backend below (MedCPT text
+# encoder, CLIP ViT-H/14 image encoder). The Qdrant-backed SurgWiki index
+# uses jina-embeddings-v4 (2048-d) for both spaces instead.
 _DENSE_DIM = 768
-_IMAGE_DIM = 1024  # CLIP ViT-H/14 output dim
+_IMAGE_DIM = 1024
 
-# Named vector spaces used across the KB. `text` is the default textual
-# embedding space (medcpt, 768-dim). `image` is reserved for ColQwen2 patch
-# multi-vectors added by #85; it is created lazily when image-backed
-# chunks are first indexed.
+# Named vector spaces used across the KB. `text` holds the text embedding of
+# every chunk; `image` holds the image embedding of table/figure chunks and is
+# created only when such embeddings exist.
 VECTOR_TEXT = "text"
 VECTOR_IMAGE = "image"
 

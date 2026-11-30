@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI for local table-image backfill over ``Research_data``."""
+"""CLI for table-image backfill over the MinerU-parsed KB source data."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from surgagent.knowledge_base.ingest._paths import SOURCE_DATA_ROOT  # noqa: E402
 from surgagent.knowledge_base.ingest.table_image_backfill import (  # noqa: E402
     DEFAULT_SOURCE_ORDER,
     export_markdown_versions,
@@ -19,7 +20,12 @@ from surgagent.knowledge_base.ingest.table_image_backfill import (  # noqa: E402
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Backfill table markdown/html from saved table images.")
-    parser.add_argument("--root", type=Path, default=None, help="Research_data root directory")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=SOURCE_DATA_ROOT,
+        help="KB source-data root with MinerU-parsed outputs (default: %(default)s)",
+    )
     parser.add_argument("--source", action="append", dest="sources", help="Limit to one or more sources")
     parser.add_argument("--entry-id", default=None, help="Limit to a single document entry id")
     parser.add_argument("--limit", type=int, default=None, help="Stop after N processed documents")
@@ -49,7 +55,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    root = args.root if args.root is not None else Path("/Volumes/Samsung SSD-Bachelorarbeit/Research_data")
+    root = args.root
     sources = tuple(args.sources) if args.sources else DEFAULT_SOURCE_ORDER
     if args.write_markdown_versions:
         manifest = export_markdown_versions(

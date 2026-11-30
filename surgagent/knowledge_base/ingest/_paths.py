@@ -1,10 +1,20 @@
 """Shared path resolution for the ingest pipeline.
 
-Sources (raw PDFs/HTML) live under ``kb_source_collection/kb_pipeline/sources/``.
-Derived outputs (JSONL, embeddings, logs) live under
-``surgagent/knowledge_base/data/``. The KB-v2 stage pipeline writes all
-artifacts under ``derived/kb_v2`` so every public stage can be inspected
-independently.
+All defaults are relative to the repository root; no machine-specific
+absolute path is assumed.
+
+* Collected sources (raw PDFs/HTML + ``article_record.json``) live under
+  ``kb_source_collection/kb_pipeline/sources/``.
+* Source data prepared for ingest -- staged downloads
+  (``_statpearls_source/``, ``_open_manual_surgery_source/``) and the
+  MinerU-parsed outputs (``<source>_hybrid/<entry>/parsed_elements.json``) --
+  lives under ``SOURCE_DATA_ROOT``. Override it with the
+  ``SURGAGENT_KB_SOURCE_DATA`` environment variable when the data sits on
+  another disk.
+* Derived outputs (JSONL, embeddings, index, logs) live under
+  ``surgagent/knowledge_base/data/``. The KB-v2 stage pipeline writes all
+  artifacts under ``derived/kb_v2`` so every public stage can be inspected
+  independently.
 """
 
 from __future__ import annotations
@@ -27,16 +37,15 @@ PROJECT_ROOT = _find_project_root()
 KB_PIPELINE_ROOT = PROJECT_ROOT / "kb_source_collection" / "kb_pipeline"
 SOURCES_ROOT = KB_PIPELINE_ROOT / "sources"
 
-# External SSD with MinerU-parsed data (guidelines + StatPearls).
-# Override via the SURGAGENT_SSD_DATA_ROOT env var -- the absolute mount path
-# below is the developer-machine default and does not exist in Docker / CI /
-# Linux. Stage 1 calls ``SSD_DATA_ROOT.exists()`` before using it, so an
-# unset/invalid path transparently falls back to the local source tree.
-_DEFAULT_SSD_DATA_ROOT = "/Volumes/Samsung SSD-Bachelorarbeit/Research_data"
-SSD_DATA_ROOT = Path(os.environ.get("SURGAGENT_SSD_DATA_ROOT", _DEFAULT_SSD_DATA_ROOT))
-
-# Derived outputs now live alongside the ingest code
+# Derived outputs live alongside the ingest code (git-ignored).
 DATA_ROOT = PROJECT_ROOT / "surgagent" / "knowledge_base" / "data"
+
+# Staged downloads + MinerU-parsed source data. Stage 1 checks for each
+# expected sub-directory before using it, so a missing root falls back to the
+# collected sources under ``SOURCES_ROOT``.
+SOURCE_DATA_ROOT = Path(
+    os.environ.get("SURGAGENT_KB_SOURCE_DATA") or (DATA_ROOT / "source_data")
+).expanduser()
 DERIVED_ROOT = DATA_ROOT / "derived"
 LOGS_ROOT = DATA_ROOT / "logs"
 KB_V2_ROOT = DERIVED_ROOT / "kb_v2"

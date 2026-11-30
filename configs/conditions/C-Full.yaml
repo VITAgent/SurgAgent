@@ -1,11 +1,10 @@
 name: C-Full
-description: Full knowledge condition. Perceive + retrieve tools with full KB.
+description: Full knowledge condition. Perceive + retrieve tools over the SurgWiki KB (same KB and retrieval settings as C2).
 tools:
   - perceive
 enable_retrieve: true
-kb_variant: full
 
-# Retrieval pipeline (RRF + jina rerank + diversify); see C2.yaml for rationale.
+# Retrieval pipeline (source-filtered RRF + jina rerank, top-1); see C2.yaml for rationale.
 retrieval:
   rerank_enabled:    true
   rerank_model_key:  jina-reranker-v2     # registry key in configs/kb/reranker_models.yaml
@@ -13,7 +12,6 @@ retrieval:
   prefetch_bm25:     100
   rrf_k:             60
   rerank_top_n:      30
-  rerank_floor:      0.3
 
 # Optional per-condition whitelist for retrieve(knowledge_type=...); see
 # issue #50 and configs/conditions/C2.yaml for details.

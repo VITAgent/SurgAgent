@@ -1,25 +1,21 @@
-"""v1 guideline ingest -- Stage 2: Heading-anchored chunking.
+"""Heading-anchored chunking of parsed text documents.
 
-Official stage 2 of the v1 guideline pipeline:
+Used by stage 4 of the KB-v2 staged pipeline
+(``staged_pipeline.run_stage4_chunking`` via
+``build_items_from_parsed_elements``) for every text source: guidelines,
+textbooks, StatPearls and the Open Manual of Surgery. Input is a list of
+``ParsedElement`` objects (MinerU or Docling layout output); output is one
+chunk record per retrievable unit. Tutorial-video and case-record chunks are
+built elsewhere (``legacy_chunks`` and the case-library builder in
+``staged_pipeline``).
 
-    parse_pdf (stage 1) -> **chunk (stage 2)** -> purge -> qc -> embed -> index
-
-Consumes list[ParsedElement] from parse_pdf and emits stable guideline chunk
-records for derived/guidelines/page_items.jsonl.
-
-Inputs:
-    Source directories containing article_record.json + content.pdf per entry.
-    Docling MUST be installed -- there is no fallback chunker.
-
-Output: derived/guidelines/page_items.jsonl
-
-Non-goals:
-    - Does NOT handle StatPearls or video sources (use items.py / pipeline.py).
-    - Does NOT fall back to _legacy_chunk.py; if Docling is missing the stage
-      fails with ImportError so the problem is visible immediately.
+The module also keeps a standalone CLI that parses and chunks the guideline
+PDFs directly (output: ``derived/guidelines/page_items.jsonl``); that path
+requires Docling.
 
 Design:
-    - Heading-anchored splits targeting ~512 tokens per chunk
+    - Heading-anchored splits targeting ~512 tokens per chunk (tokens are
+      approximated by whitespace-delimited words, see ``_count_tokens``)
     - Text buffer is flushed on heading change, before tables/figures, at
       document end, and when the token budget is exceeded
     - Text is split at sentence boundaries; tables and figures are never split
@@ -83,7 +79,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from surgagent.knowledge_base.ingest._paths import resolve_pipeline_path
 from surgagent.knowledge_base.ingest.parse_pdf import ParsedElement

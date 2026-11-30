@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""Ingest pre-segmented case_record + tutorial_video chunks into surgagent_kb_v2 (issue #121).
+"""Ingest pre-segmented case_record + tutorial_video chunks into surgagent_kb_v2.
 
-Plan B (incremental upsert -- see issue #121 for the A vs B trade-off):
-    1. Load chunks (legacy_chunks.iter_*) → resolve frame paths.
-    2. Map → Abdullah-shape item dicts (chunk_to_item).
+Incremental upsert into an existing index:
+    1. Load chunks (legacy_chunks.iter_*) and resolve their frame paths.
+    2. Map each chunk to an index item dict (chunk_to_item).
     3. Embed transcripts only with jina-v4 (embed_legacy_text); image
-       frames ride along in payload as ``image_paths`` (plural list).
-    4. Per-source artifacts written to
+       frames ride along in the payload as ``image_paths``.
+    4. Per-source artifacts are written to
        ``surgagent/knowledge_base/data/derived/kb_v2/stage5_embeddings/<source>/``
-       so future full rebuilds via ``staged_pipeline.build_stage_output_index``
-       pick up the new sources automatically.
+       so full rebuilds via ``staged_pipeline.build_stage_output_index``
+       pick up these sources automatically.
     5. ``append_to_index`` upserts into the existing ``surgagent_kb_v2``
-       collection (no rebuild). Existing 36k textbook points are untouched.
+       collection without touching the text-document points.
+
+All path defaults are relative to the repository root and match the output
+locations of ``scripts/knowledge_base/build_dataset_chunks.py`` and
+``scripts/knowledge_base/build_surglavi_chunks.py``.
 
 Usage:
-    python scripts/ingest_legacy_kb.py \\
-        --source-type all \\
-        --source-root /anvme/workspace/b306dd11-surggym/SurgAgentGym/raw_data/knowledge_base/chunks \\
-        --data-root   /anvme/workspace/b306dd11-surggym/SurgAgentGym/data \\
-        --repo-root   /anvme/workspace/b306dd11-surggym/SurgAgentGym
+    python scripts/ingest_legacy_kb.py --source-type all
+
+    # Data kept elsewhere:
+    python scripts/ingest_legacy_kb.py --source-type all \\
+        --source-root <dir with case_record/ and tutorial_video/ chunk JSONLs> \\
+        --data-root   <dataset frame root, i.e. the repo's data/ layout> \\
+        --repo-root   <root that tutorial frame_ids are relative to>
 
     # Smoke (50 chunks mix of case + tutorial)
     python scripts/ingest_legacy_kb.py --source-type all --limit 25
@@ -50,11 +56,9 @@ from surgagent.knowledge_base.ingest.legacy_chunks import (  # noqa: E402
 )
 
 
-_DEFAULT_SOURCE_ROOT = Path(
-    "/anvme/workspace/b306dd11-surggym/SurgAgentGym/raw_data/knowledge_base/chunks"
-)
-_DEFAULT_DATA_ROOT = Path("/anvme/workspace/b306dd11-surggym/SurgAgentGym/data")
-_DEFAULT_REPO_ROOT = Path("/anvme/workspace/b306dd11-surggym/SurgAgentGym")
+_DEFAULT_SOURCE_ROOT = PROJECT_ROOT / "raw_data" / "knowledge_base" / "chunks"
+_DEFAULT_DATA_ROOT = PROJECT_ROOT / "data"
+_DEFAULT_REPO_ROOT = PROJECT_ROOT
 
 
 def _load_case_items(
@@ -106,9 +110,8 @@ def main() -> int:
         "--source-type",
         choices=("case", "tutorial", "all"),
         default="tutorial",
-        help=("Which side(s) to ingest. Default: tutorial (per advisor: drop "
-              "case_record from production KB; case_record code path is kept "
-              "for future opt-in)."),
+        help=("Which side(s) to ingest (default: tutorial). Pass 'case' or "
+              "'all' to ingest case_record chunks as well."),
     )
     parser.add_argument(
         "--source-root", type=Path, default=_DEFAULT_SOURCE_ROOT,

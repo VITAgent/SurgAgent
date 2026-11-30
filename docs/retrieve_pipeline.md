@@ -1,11 +1,12 @@
 # Retrieve Pipeline
 
-The `retrieve()` tool is the agent's interface to the surgical
-knowledge base (`surgagent_kb_v2`, served by Qdrant over HTTP). This
-doc describes the **current production pipeline**: what the agent
-sees, what runs internally per call, and the per-episode budget.
+The `retrieve()` tool is the agent's interface to the SurgWiki
+knowledge base (Qdrant collection `surgagent_kb_v2`). This doc
+describes the retrieval pipeline: what the agent sees, what runs
+internally per call, and the per-episode budget.
 
-For what's actually inside the KB, see [`kb_contents.md`](kb_contents.md).
+For the source types and how the index is built, see
+[`surgagent/knowledge_base/README.md`](../surgagent/knowledge_base/README.md).
 
 ---
 
@@ -101,15 +102,13 @@ candidates regardless of the corpus size.
 
 ### Why source-filter at the KB level (and not as a re-rank prior)
 
-Up until #122 the pipeline returned a fixed *modality-diversified*
-pair (1 video + 1 text). After our 661-query empirical analysis (see
-[`docs/sweep_reports/`](sweep_reports/)) we confirmed that **agents
-ask source-specific knowledge questions**, not modality-balanced
-ones — they explicitly want "the criterion in a guideline" or "an
-example from a labeled case". So the agent picks the source upfront,
-the KB filters at query time, and the result is a single best chunk
-within that source. This eliminates the prior flow's cross-modality
-ambiguity.
+An earlier version returned a fixed *modality-diversified* pair
+(1 video + 1 text). Agents, however, ask **source-specific knowledge
+questions** — they explicitly want "the criterion in a guideline" or
+"an example from a labeled case" (see §9). So the agent picks the
+source upfront, the KB filters at query time, and the result is a
+single best chunk within that source. This removes the cross-modality
+ambiguity of the paired result.
 
 ---
 
@@ -258,7 +257,6 @@ retrieval:
   prefetch_bm25:     100                 # BM25 top-N before fusion
   rrf_k:             60                  # RRF dampening constant
   rerank_top_n:      30                  # docs sent to cross-encoder
-  rerank_floor:      0.3                 # legacy; unused by source-filtered top-1 path
 ```
 
 Defaults mirror `DEFAULT_RETRIEVAL` in `qdrant_kb.py` so omitting the
@@ -268,8 +266,8 @@ block in a condition YAML still gives you the standard pipeline.
 
 ## 9. Empirical justification (why this design)
 
-Pulled from `docs/sweep_reports/hard30_retrieve_queries.md` —
-analysis of 661 real `retrieve()` queries from prior C2 episodes:
+Internal analysis of 661 real `retrieve()` queries from earlier C2
+pilot episodes (intent classes are not exclusive):
 
 | Intent class | Fraction of queries |
 |---|---:|

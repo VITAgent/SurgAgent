@@ -27,11 +27,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from surgagent.knowledge_base.qdrant_kb import QdrantKnowledgeBase
 

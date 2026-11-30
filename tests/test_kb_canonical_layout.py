@@ -8,7 +8,6 @@ from pathlib import Path
 from scripts.knowledge_base import build_dataset_chunks
 from scripts.knowledge_base import build_surglavi_chunks
 from scripts.knowledge_base import build_tutorial_manifests
-from scripts.knowledge_base import embed_chunks
 
 
 def _write_csv(path: Path, rows: list[dict[str, str]]) -> None:
@@ -134,29 +133,6 @@ def test_tutorial_manifest_collects_only_referenced_frames(tmp_path: Path):
         [str(frame_a.relative_to(tmp_path)), str(frame_b.relative_to(tmp_path))]
     )
     assert str(unused.relative_to(tmp_path)) not in refs["frames"]
-
-
-def test_embed_defaults_are_canonical_surglavi_only():
-    assert embed_chunks._TUTORIAL_INPUTS == [
-        "raw_data/knowledge_base/chunks/tutorial_video/surglavi_chunks.jsonl"
-    ]
-    assert all("gensurgery" not in path for path in embed_chunks._TUTORIAL_INPUTS)
-    assert all("/case_record/" in path for path in embed_chunks._CASE_INPUTS)
-
-    tutorial_paths = embed_chunks._image_paths_for_row(
-        {"frame_ids": ["raw_data/knowledge_base/surglavi/frames/a.jpg"]},
-        "tutorial_video",
-        Path("/repo"),
-        3,
-    )
-    case_paths = embed_chunks._image_paths_for_row(
-        {"url": "cholect50/videos/VID01/000000.png"},
-        "case_record",
-        Path("/repo/data"),
-        3,
-    )
-    assert tutorial_paths == [Path("/repo/raw_data/knowledge_base/surglavi/frames/a.jpg")]
-    assert case_paths == [Path("/repo/data/cholect50/videos/VID01/000000.png")]
 
 
 def test_case_builder_default_output_is_canonical_case_record():

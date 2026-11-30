@@ -1,14 +1,16 @@
-"""Start the MinerU parsing server on the LMU GPU server.
+"""Start the MinerU parsing server on a GPU machine.
 
-Run this ON THE SERVER (aranuka) after activating your environment:
+Run this on the GPU machine after activating an environment with MinerU
+installed:
 
     python scripts/start_mineru_server.py
 
-Then on your LOCAL machine open the SSH tunnel:
+If the parsing scripts run on a different machine, forward the port, e.g.:
 
-    ssh -L 8888:localhost:8888 -p 54321 ra74xew@aranuka.plai.ifi.lmu.de
+    ssh -L 8888:localhost:8888 <user>@<gpu-host>
 
-The pipeline will then reach the server at http://localhost:8888.
+The pipeline then reaches the server at http://localhost:8888
+(``export MINERU_SERVER_URL=http://localhost:8888``).
 
 Backends
 --------
@@ -151,8 +153,8 @@ def _print_ready(host: str, port: int) -> None:
     log.info("Health check        http://%s:%d/health", host, port)
     log.info("API docs            http://%s:%d/docs", host, port)
     log.info("=" * 50)
-    log.info("On your LOCAL machine run:")
-    log.info("  ssh -L %d:<node>:%d koukash@madeira.dbs.ifi.lmu.de  (replace <node> with SLURM node)", port, port)
+    log.info("If the client runs on another machine, forward the port:")
+    log.info("  ssh -L %d:<this-host>:%d <user>@<login-host>", port, port)
     log.info("Then set:  export MINERU_SERVER_URL=http://localhost:%d", port)
     log.info("=" * 50)
 

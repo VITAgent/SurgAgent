@@ -99,7 +99,7 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
     classified = classify_sources(
         selected_sources=["statpearls", "cholect50_case_library"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=cholect50_root,
     )
 
@@ -114,8 +114,8 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
 
 
 def test_classify_sources_detects_open_manual_as_own_category(tmp_path: Path) -> None:
-    ssd_root = tmp_path / "ssd"
-    entry_dir = ssd_root / "open_manual_surgery_hybrid" / "midline-abdominal-incision"
+    source_data_root = tmp_path / "source_data"
+    entry_dir = source_data_root / "open_manual_surgery_hybrid" / "midline-abdominal-incision"
     entry_dir.mkdir(parents=True)
     (entry_dir / "content.pdf").write_bytes(b"%PDF-1.4")
     (entry_dir / "parsed_elements.json").write_text(
@@ -138,7 +138,7 @@ def test_classify_sources_detects_open_manual_as_own_category(tmp_path: Path) ->
     classified = classify_sources(
         selected_sources=["open_manual_surgery"],
         sources_root=tmp_path / "sources",
-        ssd_root=ssd_root,
+        source_data_root=source_data_root,
         cholect50_root=tmp_path / "cholect50",
     )
 
@@ -228,7 +228,7 @@ def test_stage2_layout_supports_statpearls_html_only_fallback(tmp_path: Path) ->
     classified_path, _ = run_stage1_classification(
         selected_sources=["statpearls"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
     run_stage2_layout(classified_path=classified_path)
@@ -287,7 +287,7 @@ def test_stage3_visual_handling_writes_markdown_debug_artifacts(tmp_path: Path) 
     classified_path, _ = run_stage1_classification(
         selected_sources=["statpearls"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
     run_stage2_layout(classified_path=classified_path)
@@ -814,7 +814,7 @@ def test_stage2_layout_runs_docling_preflight_for_guideline_pdfs(
     classified_path, _ = run_stage1_classification(
         selected_sources=["sages_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
 
@@ -861,7 +861,7 @@ def test_stage1_resume_is_invalidated_when_selected_sources_change(tmp_path: Pat
     classified_path, manifest_path = run_stage1_classification(
         selected_sources=["sages_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
         resume=False,
     )
@@ -877,7 +877,7 @@ def test_stage1_resume_is_invalidated_when_selected_sources_change(tmp_path: Pat
     classified_path, manifest_path = run_stage1_classification(
         selected_sources=["tg18_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
         resume=True,
     )

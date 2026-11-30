@@ -1,6 +1,6 @@
 """Extract 1 FPS frames for each tutorial video chunk and populate frame_ids.
 
-Reads a tutorial chunks JSONL (produced by build_tutorial_chunks.py) where the
+Reads a tutorial chunks JSONL (produced by build_surglavi_chunks.py) where the
 ``url`` field holds a local video path relative to ``--data-root``.  For each
 chunk, extracts one frame per second within [start_sec, end_sec] using ffmpeg,
 saves the frames to ``--frames-dir``, and writes an updated JSONL with

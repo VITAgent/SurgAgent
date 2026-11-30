@@ -240,32 +240,27 @@ def normalize_publication_date(record: dict[str, Any]) -> str | None:
 
 
 def infer_source_type(record: dict[str, Any]) -> str:
+    """Return the record's ``source_type``, classifying it only when missing.
+
+    Every producer (the chunker, the case-library builder and the
+    case_record / tutorial_video loader) already sets ``source_type``. The
+    fallback reuses the chunker's classifier so there is a single source of
+    truth for the mapping.
+    """
     source_type = record.get("source_type")
     if source_type:
         return str(source_type)
 
-    source_id = str(record.get("source_id", "")).lower()
-    source_family = str(record.get("source_family", "")).lower()
-    document_type = str(record.get("document_type", "")).lower()
-    html_source_type = str(record.get("html_source_type", "")).lower()
+    from surgagent.knowledge_base.ingest.chunk import (  # noqa: PLC0415
+        infer_doc_type,
+        infer_source_type as classify_source_type,
+    )
 
-    if (
-        "open_manual" in source_id
-        or "open_manual" in source_family
-        or "open manual of surgery" in document_type
-    ):
-        return "open_manual"
-    if "guideline" in source_id or "guideline" in document_type:
-        return "guideline"
-    if "statpearls" in source_id or html_source_type:
-        return "textbook"
-    if "book" in source_id or "textbook" in source_family or "textbook" in document_type:
-        return "textbook"
-    if "video" in source_id or record.get("url"):
-        return "tutorial_video"
-    if "case" in source_id:
-        return "case_record"
-    return "guideline"
+    source_id = record.get("source_id")
+    document_type = record.get("document_type")
+    return classify_source_type(
+        source_id, infer_doc_type(source_id, document_type), document_type
+    )
 
 
 def infer_procedure(record: dict[str, Any]) -> list[str]:
