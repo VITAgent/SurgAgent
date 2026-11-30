@@ -533,17 +533,17 @@ def parse_args():
     p.add_argument(
         "--condition",
         default="C1",
-        choices=["C0", "C1", "C2", "C3", "C4", "C-Full", "C2R"],
+        choices=["C0", "C1", "C2", "C2R"],
         help=(
             "Condition profile. C0 = no-tool baseline (single-step direct answer); "
-            "C1 = perceive tool only; C2-C4/C-Full = perceive + lookup with different KB variants; "
+            "C1 = perceive + submit; C2 = perceive + retrieve + submit (SurgWiki); "
             "C2R = retrieve + submit only (no perceive)."
         ),
     )
     p.add_argument(
         "--visual-config",
         default="V1",
-        choices=["V0", "V1", "V2", "V3"],
+        choices=["V0", "V1"],
         help="Visual backend configuration. V1 is the canonical baseline.",
     )
     p.add_argument(

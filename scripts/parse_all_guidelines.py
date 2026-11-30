@@ -65,6 +65,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT  # noqa: E402
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s  %(levelname)-8s  %(message)s",
@@ -89,13 +91,13 @@ GUIDELINE_SOURCES = [
     "books",
 ]
 
-# StatPearls: synced from madeira to this staging directory
-# PDF is at <dir>/source/NBK*.browser-rendered.pdf
-STATPEARLS_SOURCE = Path(
-    "/Volumes/Samsung SSD-Bachelorarbeit/Research_data/_statpearls_source"
-)
+# Parsed-source staging root (shared with the ingest pipeline; set
+# SURGAGENT_SSD_DATA_ROOT to place it on external storage).
+OUTPUT_ROOT = SSD_DATA_ROOT
 
-OUTPUT_ROOT = Path("/Volumes/Samsung SSD-Bachelorarbeit/Research_data")
+# StatPearls: staged under <OUTPUT_ROOT>/_statpearls_source/<entry>/;
+# the PDF is at <dir>/source/NBK*.browser-rendered.pdf
+STATPEARLS_SOURCE = OUTPUT_ROOT / "_statpearls_source"
 OPEN_MANUAL_SOURCE = OUTPUT_ROOT / "_open_manual_surgery_source"
 
 MINERU_URL = os.environ.get("MINERU_SERVER_URL", "")
@@ -253,8 +255,8 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if not Path("/Volumes/Samsung SSD-Bachelorarbeit").exists():
-        log.error("External drive not mounted: /Volumes/Samsung SSD-Bachelorarbeit")
+    if not OUTPUT_ROOT.parent.exists():
+        log.error("Parsed-source root parent does not exist: %s (set SURGAGENT_SSD_DATA_ROOT)", OUTPUT_ROOT)
         sys.exit(1)
 
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)

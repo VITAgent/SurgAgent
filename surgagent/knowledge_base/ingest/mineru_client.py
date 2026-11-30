@@ -122,8 +122,8 @@ def parse_via_mineru_server(
     if not url:
         raise RuntimeError(
             "MINERU_SERVER_URL is not set.\n"
-            "  Start the server on aranuka and open the SSH tunnel:\n"
-            "    ssh -L 8888:localhost:8888 -p 54321 ra74xew@aranuka.plai.ifi.lmu.de\n"
+            "  Start scripts/start_mineru_server.py on a GPU host and, if it is remote,\n"
+            "  forward its port, e.g.  ssh -L 8888:localhost:8888 <user>@<gpu-host>\n"
             "  Then:  export MINERU_SERVER_URL=http://localhost:8888"
         )
 
@@ -194,8 +194,8 @@ def _check_server_health(url: str) -> None:
     except urllib.error.URLError as exc:
         raise RuntimeError(
             f"MinerU server is not reachable at {url}.\n"
-            f"  Is the SSH tunnel open?  "
-            f"ssh -L 8888:localhost:8888 -p 54321 ra74xew@aranuka.plai.ifi.lmu.de\n"
+            f"  Is the server running and its port forwarded?  "
+            f"ssh -L 8888:localhost:8888 <user>@<gpu-host>\n"
             f"  Error: {exc}"
         ) from exc
 

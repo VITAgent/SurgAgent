@@ -107,8 +107,8 @@ _MULTIMODAL_OBS_FIELDS = [
 ]
 
 
-_VALID_CONDITIONS = {"C0", "C1", "C2", "C2R", "C3", "C4", "C-Full"}
-_VALID_VISUAL_CONFIGS = {"V0", "V1", "V2", "V3"}
+_VALID_CONDITIONS = {"C0", "C1", "C2", "C2R"}
+_VALID_VISUAL_CONFIGS = {"V0", "V1"}
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONDITION_CONFIG_DIR = _PROJECT_ROOT / "configs" / "conditions"
 _VISUAL_CONFIG_DIR = _PROJECT_ROOT / "configs" / "visual"

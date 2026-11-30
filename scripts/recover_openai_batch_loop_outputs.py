@@ -56,7 +56,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--reasoning-mode", default=None, choices=["on", "off"])
-    parser.add_argument("--condition", default="C0", choices=["C0", "C1", "C2", "C3", "C4", "C-Full", "C2R"])
+    parser.add_argument("--condition", default="C0", choices=["C0", "C1", "C2", "C2R"])
     parser.add_argument("--visual-config", default="V1")
     parser.add_argument("--no-tool", action="store_true")
     parser.add_argument("--artifact-root", default=None)

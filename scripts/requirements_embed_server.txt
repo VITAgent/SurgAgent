@@ -5,8 +5,7 @@
 #
 # Then start the server:
 #   uvicorn scripts.embed_server:app --host 0.0.0.0 --port 8080
-# or as a SLURM job:
-#   sbatch scripts/slurm_embed_server.sh
+# on a GPU node of your cluster (wrap the uvicorn command in your scheduler's job script).
 
 fastapi>=0.110
 uvicorn[standard]>=0.29

@@ -2,10 +2,11 @@
 
 The upstream repository keeps the Vanderbilt Open Manual of Surgery documents
 under ``vumc_pdfs/`` and extracted text under ``pdf_texts/``.  This script
-materializes those source artifacts into the SSD staging layout consumed by
-``scripts/parse_all_guidelines.py``:
+materializes those source artifacts into the staging layout consumed by
+``scripts/parse_all_guidelines.py`` (``$SURGAGENT_SSD_DATA_ROOT``, default
+``kb_source_collection/kb_pipeline/parsed``):
 
-    /Volumes/Samsung SSD-Bachelorarbeit/Research_data/_open_manual_surgery_source/
+    <SURGAGENT_SSD_DATA_ROOT>/_open_manual_surgery_source/
       <entry_id>/
         content.pdf
         source_text.txt
@@ -31,10 +32,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT  # noqa: E402
 
-DEFAULT_OUTPUT_ROOT = Path(
-    "/Volumes/Samsung SSD-Bachelorarbeit/Research_data/_open_manual_surgery_source"
-)
+
+DEFAULT_OUTPUT_ROOT = SSD_DATA_ROOT / "_open_manual_surgery_source"
 UPSTREAM_REPO = "MiningMyBusiness/surgical-information-assistant"
 UPSTREAM_REPO_URL = f"https://github.com/{UPSTREAM_REPO}"
 GITHUB_API_ROOT = f"https://api.github.com/repos/{UPSTREAM_REPO}/contents"

@@ -189,13 +189,13 @@ def parse_args():
     p.add_argument(
         "--condition",
         default="C0",
-        choices=["C0", "C1", "C2", "C3", "C4", "C-Full", "C2R"],
+        choices=["C0", "C1", "C2", "C2R"],
         help="Knowledge condition used for the recorded run",
     )
     p.add_argument(
         "--visual-config",
         default="V1",
-        choices=["V0", "V1", "V2", "V3"],
+        choices=["V0", "V1"],
         help="Visual backend configuration used for the recorded run",
     )
     p.add_argument(

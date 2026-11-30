@@ -112,7 +112,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument(
         "--condition",
         default="C1",
-        choices=["C0", "C1", "C2", "C3", "C4", "C-Full", "C2R"],
+        choices=["C0", "C1", "C2", "C2R"],
         help="Knowledge condition used for the run",
     )
     p.add_argument("--visual-config", default="V1", help="Visual config profile")
@@ -219,8 +219,8 @@ def _openai_client(agent_config: dict[str, Any]):
 
 
 def _artifact_root(output_path: Path) -> Path:
-    # Override-able via BATCH_ARTIFACT_ROOT (e.g. point at $HPCVAULT to keep
-    # round artifacts off Lustre /anvme which has been hitting ENOSPC). The
+    # Override-able via BATCH_ARTIFACT_ROOT (e.g. to keep round artifacts
+    # on a larger filesystem than the results directory). The
     # contract subdir (c2 / c2r / no_tool / ...) is mirrored into the new root
     # so different output dirs do not collide. Suffix preserves the original
     # ".batch_loop" leaf for backward-compatible tooling.
