@@ -59,6 +59,9 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 # OOXML spreadsheet namespace
 _NS = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -370,7 +373,7 @@ def main() -> None:
 
     if args.write_labels:
         labels_path = labels_dir / "cvs_assessment.txt"
-        labels_path.write_text("0\n1\n2\n", encoding="utf-8")
+        write_unless_exists(labels_path, "0\n1\n2\n")
         print(f"Wrote {labels_path.relative_to(output_root)}")
 
     tpl = templates_dir / "cvs_assessment.txt"

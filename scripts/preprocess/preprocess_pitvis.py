@@ -54,6 +54,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _keep_existing import write_unless_exists  # noqa: E402
+
 TASK = "phase_recognition"
 DATASET_META = "pitvis"
 DATASET_FOLDER = "pitvis"
@@ -110,6 +113,17 @@ def main() -> int:
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument(
+        "--align-frames-to-seconds",
+        action="store_true",
+        help=(
+            "Attach each annotation (one row per second of video) to the frame of "
+            "that second (frame = 24 x second). Without this flag the record uses "
+            "frame index = second, which reproduces the paper's SurgKnowBench files "
+            "exactly but shows the frame at second/24 (docs/known_issues.md). Ids, "
+            "labels and the 1-in-24-seconds sampling are identical either way."
+        ),
+    )
     args = parser.parse_args()
 
     data_root = args.data_root.resolve()
@@ -124,8 +138,8 @@ def main() -> int:
     for d in (ds_dir / "labels", ds_dir / "templates", ds_dir / "train", ds_dir / "test"):
         d.mkdir(parents=True, exist_ok=True)
 
-    (ds_dir / "labels" / f"{TASK}.txt").write_text("\n".join(LABEL_LINES) + "\n", encoding="utf-8")
-    (ds_dir / "templates" / f"{TASK}.txt").write_text(GOAL_TEMPLATE.strip() + "\n", encoding="utf-8")
+    write_unless_exists(ds_dir / "labels" / f"{TASK}.txt", "\n".join(LABEL_LINES) + "\n")
+    write_unless_exists(ds_dir / "templates" / f"{TASK}.txt", GOAL_TEMPLATE.strip() + "\n")
 
     records: dict[str, list[dict]] = {"train": [], "test": []}
     split_stats: dict[str, dict[str, int]] = {
@@ -182,7 +196,9 @@ def main() -> int:
                     continue
 
                 # frame_index = normalised int_time (0-based actual frame number)
-                frame_idx = int_time
+                # Paper files: frame index = int_time (the annotation's second),
+                # i.e. the image shown is at second int_time / FPS.
+                frame_idx = int_time * FPS if args.align_frames_to_seconds else int_time
                 rel = f"{DATASET_FOLDER}/frames/video_{vid_id:02d}/frame_{frame_idx:06d}.jpg"
                 if args.require_frames and not (out_root / rel).is_file():
                     stats["missing_frame"] += 1
@@ -191,7 +207,7 @@ def main() -> int:
                 ts = float(frame_idx) / float(FPS)
                 rec_id = (
                     f"{DATASET_META}-{TASK}-{split}"
-                    f"-video{vid_id:02d}-{frame_idx:06d}"
+                    f"-video{vid_id:02d}-{int_time:06d}"
                 )
                 rec = {
                     "id": rec_id,
