@@ -184,6 +184,14 @@ def _uniform_subsample(items: list[Any], n: int) -> list[Any]:
 
 
 def _default_index_root() -> Path:
+    """Index directory holding ``bm25_tokens.json`` (and embedded Qdrant storage).
+
+    ``SURGAGENT_KB_INDEX_PATH`` overrides the repo-relative default, e.g. when
+    Qdrant runs as a server and the index was built elsewhere.
+    """
+    override = os.environ.get("SURGAGENT_KB_INDEX_PATH")
+    if override:
+        return Path(override).expanduser()
     here = Path(__file__).resolve().parent / "data"
     return here / "derived" / "kb_v2" / "output" / "index"
 
@@ -364,10 +372,10 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
 
         self._client = self._connect()
         self._has_image_vector = self._collection_has_vector(VECTOR_IMAGE)
+        self._record_count = self._count_records()
         self._sparse_index, self._tokens_by_id = self._load_bm25_sidecar()
         self._bm25_rows_by_source: dict[str, np.ndarray] = {}
         self._encoder = self._build_encoder()
-        self._record_count = self._count_records()
 
     def _build_reranker(self):
         """Lazy-load the configured cross-encoder reranker.
@@ -462,8 +470,23 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         return False
 
     def _load_bm25_sidecar(self) -> tuple[_SparseIndex, dict[str, list[str]]]:
+        """Load the BM25 sidecar written next to the index by the build.
+
+        Retrieval is hybrid by design (dense + BM25), so a populated
+        collection without its sidecar is a configuration error rather than
+        a reason to fall back to dense-only search.
+        """
         tokens_path = self.index_path / "bm25_tokens.json"
         if not tokens_path.exists():
+            if self._record_count > 0:
+                raise FileNotFoundError(
+                    f"BM25 sidecar not found: {tokens_path}. Collection "
+                    f"{self.collection_name!r} has {self._record_count} points, "
+                    "but hybrid retrieval also needs the bm25_tokens.json written "
+                    "by the index build. Set index_path in the KB config or the "
+                    "SURGAGENT_KB_INDEX_PATH environment variable to the index "
+                    "directory that holds it."
+                )
             return _SparseIndex([]), {}
         data = json.loads(tokens_path.read_text(encoding="utf-8"))
         tokens_by_id = {str(k): [str(v) for v in vals] for k, vals in data.items()}

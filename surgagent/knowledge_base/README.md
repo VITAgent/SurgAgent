@@ -92,6 +92,6 @@ kb = QdrantKnowledgeBase(config={"url": "http://localhost:6333"})
 results = kb.retrieve("criteria for the critical view of safety", source_type="guideline")
 ```
 
-`retrieve()` filters by `source_type`, fuses dense (text and image vectors) and BM25 rankings with reciprocal rank fusion, reranks the top 30 with `jina-reranker-v2-base-multilingual`, and returns the best chunk. See [`docs/retrieve_pipeline.md`](../../docs/retrieve_pipeline.md) for the tool contract and per-episode budget. Set `QDRANT_URL` to share one Qdrant server across agent processes.
+`retrieve()` filters by `source_type`, fuses dense (text and image vectors) and BM25 rankings with reciprocal rank fusion, reranks the top 30 with `jina-reranker-v2-base-multilingual`, and returns the best chunk. See [`docs/retrieve_pipeline.md`](../../docs/retrieve_pipeline.md) for the tool contract and per-episode budget. Set `QDRANT_URL` to share one Qdrant server across agent processes, and `SURGAGENT_KB_INDEX_PATH` to the index directory holding `bm25_tokens.json` if it is not at the default location. A populated collection without its BM25 sidecar is rejected, because retrieval is always hybrid.
 
 `search()` returns a top-K weighted hybrid and backs the embedding-model evaluation (`scripts/run_embedding_ablation.py`, `surgagent/knowledge_base/eval/`).
