@@ -5,7 +5,7 @@ SurgWiki is the surgical knowledge base behind the agent's `retrieve()` tool. It
 | `source_type` | Content | Built by |
 | --- | --- | --- |
 | `guideline` | SAGES, WSES and Tokyo Guidelines 2018 | staged text pipeline (`scripts/rebuild_kb.py`) |
-| `textbook` | StatPearls, reference textbooks | staged text pipeline (`scripts/rebuild_kb.py`) |
+| `textbook` | StatPearls, Open Manual of Surgery, reference textbooks | staged text pipeline (`scripts/rebuild_kb.py`) |
 | `tutorial_video` | SurgLaVi narrated clips (caption text + 1 FPS frames) | `scripts/knowledge_base/*surglavi*` + `scripts/ingest_legacy_kb.py` |
 | `case_record` | label-runs from the training splits of the benchmark datasets | `scripts/knowledge_base/build_dataset_chunks.py` + `scripts/ingest_legacy_kb.py` |
 

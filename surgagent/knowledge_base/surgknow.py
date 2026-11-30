@@ -33,9 +33,10 @@ VECTOR_IMAGE = "image"
 
 
 class SourceType(str, Enum):
+    """The four knowledge sources ``retrieve(source_type=...)`` can select."""
+
     TEXTBOOK = "textbook"
     GUIDELINE = "guideline"
-    OPEN_MANUAL = "open_manual"
     TUTORIAL_VIDEO = "tutorial_video"
     CASE_RECORD = "case_record"
 

@@ -143,10 +143,16 @@ def infer_source_type(
     doc_type: str,
     document_type: str | None = None,
 ) -> str:
+    """Map a text source to the ``source_type`` that ``retrieve()`` filters on.
+
+    The Open Manual of Surgery keeps its own ``source_id``, ``source_family``
+    and chunking strategy (``doc_type``), but it is an operative manual and is
+    retrieved as a ``textbook``, like the other reference texts.
+    """
     source = (source_id or "").strip().lower()
     document = (document_type or "").strip().lower()
     if source == "open_manual_surgery" or doc_type == DOC_TYPE_OPEN_MANUAL:
-        return "open_manual"
+        return "textbook"
     if doc_type == DOC_TYPE_GUIDELINE or source.endswith("_guidelines"):
         return "guideline"
     if doc_type == DOC_TYPE_CASE:
@@ -154,7 +160,7 @@ def infer_source_type(
     if doc_type in {DOC_TYPE_TEXTBOOK, DOC_TYPE_ARTICLE}:
         return "textbook"
     if "open manual of surgery" in document:
-        return "open_manual"
+        return "textbook"
     return "guideline"
 MIN_CHUNK_TEXT_LENGTH = 80
 _WORD_RE = re.compile(r"\S+")
