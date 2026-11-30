@@ -342,13 +342,14 @@ SurgAgent/
 If you find this work useful, please cite:
 
 ```bibtex
-@inproceedings{zhang2026train,
-  title     = {How to ``train'' a surgeon? Benchmarking generalist agents in surgical scene understanding},
-  author    = {Zhang, Gengyuan and Han, Xiao and Zhou, Shijie and Koukash, Abdullah and Wu, Jingpei and
-               Gu, Jindong and Zhu, Yuqicheng and Navab, Nassir and Tresp, Volker},
-  booktitle = {Advances in Neural Information Processing Systems (Track on Evaluations and Datasets)},
-  year      = {2026},
-  url       = {https://arxiv.org/abs/2611.11437}
+@misc{zhang2026trainsurgeonbenchmarkinggeneralist,
+      title={How to "train" a surgeon? Benchmarking generalist agents in surgical scene understanding}, 
+      author={Gengyuan Zhang and Xiao Han and Shijie Zhou and Abdullah Koukash and Jingpei Wu and Jindong Gu and Yuqicheng Zhu and Nassir Navab and Volker Tresp},
+      year={2026},
+      eprint={2611.11437},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2611.11437}, 
 }
 ```
 
