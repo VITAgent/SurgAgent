@@ -33,7 +33,7 @@ jobs:
         run: >-
           python -m pytest
           tests/test_retrieve_tool.py tests/test_kb_retrieval_unit.py tests/test_kb_bm25_source_filter.py
-          tests/test_kb_bm25_sidecar.py tests/test_kb_clip_provenance.py
+          tests/test_kb_bm25_sidecar.py tests/test_kb_clip_provenance.py tests/test_select_case_representatives.py
           tests/test_kb_v2_stages.py
           tests/test_kb_canonical_layout.py tests/test_kb.py tests/test_kb_source_types.py tests/test_rerank.py
           tests/test_embed_registry.py tests/test_embed_table_text.py tests/test_table_image_backfill.py

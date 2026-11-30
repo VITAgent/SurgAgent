@@ -22,7 +22,7 @@ Usage:
 
     # Data kept elsewhere:
     python scripts/ingest_legacy_kb.py --source-type all \\
-        --source-root <dir with case_record/ and tutorial_video/ chunk JSONLs> \\
+        --source-root <dir with case_record_curated/ and tutorial_video/ chunk JSONLs> \\
         --data-root   <dataset frame root, i.e. the repo's data/ layout> \\
         --repo-root   <root that tutorial frame_ids are relative to>
 
@@ -61,19 +61,24 @@ _DEFAULT_DATA_ROOT = PROJECT_ROOT / "data"
 _DEFAULT_REPO_ROOT = PROJECT_ROOT
 
 
+# One representative per label set, written by select_case_representatives.py.
+CASE_RECORD_SUBDIR = "case_record_curated"
+
+
 def _load_case_items(
     source_root: Path,
     data_root: Path,
     *,
     limit: int | None,
+    case_subdir: str = CASE_RECORD_SUBDIR,
 ) -> list[dict]:
-    """Sweep all case_record/*_chunks.jsonl, take up to ``limit`` per file.
+    """Sweep all <case_subdir>/*_chunks.jsonl, take up to ``limit`` per file.
 
     ``limit`` here is per-source-file; the overall sweep returns roughly
     ``limit * 11`` items. For a tight smoke run the caller should pass a
     small number (e.g. 5).
     """
-    case_dir = source_root / "case_record"
+    case_dir = source_root / case_subdir
     if not case_dir.is_dir():
         return []
     items: list[dict] = []
@@ -116,6 +121,12 @@ def main() -> int:
     parser.add_argument(
         "--source-root", type=Path, default=_DEFAULT_SOURCE_ROOT,
         help="Path to raw_data/knowledge_base/chunks (pre-segmented chunk JSONLs).",
+    )
+    parser.add_argument(
+        "--case-subdir", default=CASE_RECORD_SUBDIR,
+        help=("Sub-directory of --source-root with the case_record chunk JSONLs "
+              "(default: %(default)s, the output of "
+              "scripts/knowledge_base/select_case_representatives.py)."),
     )
     parser.add_argument(
         "--data-root", type=Path, default=_DEFAULT_DATA_ROOT,
@@ -179,7 +190,9 @@ def main() -> int:
 
     sources: list[tuple[str, list[dict]]] = []
     if args.source_type in ("case", "all"):
-        case_items = _load_case_items(args.source_root, args.data_root, limit=args.limit)
+        case_items = _load_case_items(
+            args.source_root, args.data_root, limit=args.limit, case_subdir=args.case_subdir
+        )
         sources.append((CASE_RECORD_SOURCE_ID, case_items))
         print(f"[ingest] loaded {len(case_items)} case_record items "
               f"(limit per file: {args.limit})", flush=True)

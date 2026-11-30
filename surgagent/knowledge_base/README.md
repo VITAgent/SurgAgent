@@ -72,8 +72,11 @@ python scripts/knowledge_base/validate_canonical_chunks.py
 ### 3. Case records
 
 ```bash
-python scripts/knowledge_base/build_dataset_chunks.py    # reads data/<dataset>/train/*.jsonl
+python scripts/knowledge_base/build_dataset_chunks.py          # label-runs from data/<dataset>/train/*.jsonl
+python scripts/knowledge_base/select_case_representatives.py   # one chunk per (procedure, dataset, task, label set)
 ```
+
+The second step writes `raw_data/knowledge_base/chunks/case_record_curated/`, which `ingest_legacy_kb.py` reads.
 
 ### 4. Add tutorial and case chunks to the index
 
