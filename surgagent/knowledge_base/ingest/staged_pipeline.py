@@ -2021,8 +2021,7 @@ def run_stage5_metadata_embedding(
             continue
 
         rows = _read_jsonl(chunks_path)
-        deduplicate = source_dir.name != "cholect50_case_library"
-        purged = purge_records(rows, deduplicate=deduplicate)
+        purged = purge_records(rows)  # clip sources are never deduplicated
         _write_jsonl(items_path, purged)
         embeddings, item_ids = run_embedding(
             input_path=str(items_path),

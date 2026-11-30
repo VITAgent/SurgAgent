@@ -433,11 +433,22 @@ def purge_record(record: dict[str, Any]) -> dict[str, Any] | None:
     return purged
 
 
+# Clip sources whose text is a short caption or a template sentence. Distinct
+# clips legitimately share the same text, so they are never deduplicated by
+# text -- in a full rebuild just as when they are appended to an index.
+CLIP_SOURCE_TYPES = frozenset({"tutorial_video", "case_record"})
+
+
 def purge_records(
     records: list[dict[str, Any]],
     *,
     deduplicate: bool = True,
 ) -> list[dict[str, Any]]:
+    """Clean records and, if ``deduplicate``, drop repeated document text.
+
+    Deduplication only applies to text documents; tutorial_video and
+    case_record chunks (``CLIP_SOURCE_TYPES``) are always kept.
+    """
     seen: set[str] = set()
     purged_records: list[dict[str, Any]] = []
 
@@ -445,7 +456,7 @@ def purge_records(
         purged = purge_record(record)
         if purged is None:
             continue
-        if deduplicate:
+        if deduplicate and purged.get("source_type") not in CLIP_SOURCE_TYPES:
             normalized = re.sub(r"\s+", " ", purged["text"]).strip().lower()
             fingerprint = hashlib.sha1(normalized.encode("utf-8")).hexdigest()
             if fingerprint in seen:

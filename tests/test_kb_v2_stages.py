@@ -1035,3 +1035,33 @@ def test_build_index_rejects_partial_image_sidecar_overrides(
     resolved_kwargs = {key: derived / value for key, value in kwargs.items()}
     with pytest.raises(ValueError, match=expected):
         build_index(data_root=tmp_path, **resolved_kwargs)
+
+
+def test_build_index_keeps_clip_chunks_with_identical_text(tmp_path: Path) -> None:
+    """A full rebuild must keep the same clips an incremental append keeps.
+
+    Distinct tutorial / case clips can share a caption or template sentence;
+    only repeated document text is deduplicated.
+    """
+    derived = tmp_path / "derived" / "guidelines"
+    shared_doc = "The critical view of safety has three criteria that must all be met."
+    shared_clip = "During cholecystectomy, the following surgical instruments are visible: grasper."
+    items = [
+        {"item_id": "book__a", "source_id": "books", "source_type": "textbook", "text": shared_doc},
+        {"item_id": "book__b", "source_id": "books", "source_type": "textbook", "text": shared_doc},
+        {"item_id": "tut__a", "source_id": "tutorial_video", "source_type": "tutorial_video", "text": shared_clip},
+        {"item_id": "tut__b", "source_id": "tutorial_video", "source_type": "tutorial_video", "text": shared_clip},
+        {"item_id": "case__a", "source_id": "case_record", "source_type": "case_record", "text": shared_clip},
+        {"item_id": "case__b", "source_id": "case_record", "source_type": "case_record", "text": shared_clip},
+    ]
+    _write_jsonl(derived / "page_items.jsonl", items)
+    (derived / "item_ids.json").write_text(
+        json.dumps([item["item_id"] for item in items]), encoding="utf-8"
+    )
+    np.save(str(derived / "embeddings.npy"), np.eye(len(items), 3, dtype=np.float32) + 0.1)
+
+    manifest = build_index(data_root=tmp_path)
+
+    tokens = json.loads((default_index_dir(tmp_path) / "bm25_tokens.json").read_text(encoding="utf-8"))
+    assert manifest["num_records"] == 5
+    assert sorted(tokens) == ["book__a", "case__a", "case__b", "tut__a", "tut__b"]
