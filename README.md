@@ -32,11 +32,10 @@
   <sub><sup>*</sup>Project lead &nbsp; <sup>†</sup>Equal contribution</sub>
 </p>
 
-<img src="docs/assets/teaser.png" alt="Two-stage evaluation: SurgKnowBench (Stage I) and SurgAgentGym (Stage II)" width="95%">
+<img src="docs/assets/poster_storyline.png" alt="The paper at a glance: motivation, evaluation with SurgAgentGym, takeaway" width="92%">
 
-<p><sub><b>Figure 1.</b> Our two-stage evaluation. <b>Stage I</b> uses SurgKnowBench to diagnose the zero-shot surgical competence of MLLMs.
-<b>Stage II</b> uses SurgAgentGym on SurgKnowBench-Hard to test whether general-purpose MLLM agents improve at inference time
-through bounded knowledge search and generalist visual grounding.</sub></p>
+<p><sub><b>The paper at a glance</b> (from our NeurIPS 2026 poster): from the <b>motivation</b>, through the
+<b>evaluation</b> of generalist agents in SurgAgentGym, to the <b>takeaway</b>.</sub></p>
 
 </div>
 
@@ -47,11 +46,23 @@ through bounded knowledge search and generalist visual grounding.</sub></p>
 - **`2026.11`** 🎉 Code for SurgKnowBench, SurgAgentGym and SurgWiki is released.
 - **`2026.11`** 📄 Our paper is accepted to the **NeurIPS 2026 Track on Evaluations and Datasets** and is available on [arXiv](https://arxiv.org/abs/2611.11437).
 
-## 👀 Overview
+## 💡 Motivation
 
-What do general-purpose multimodal LLMs (MLLMs) already understand about surgery? And when
-large-scale surgical fine-tuning is impractical, can they improve at **inference time**? Human
-trainees improve by learning to *see* and to *search*. We test whether MLLM agents can do the same.
+> *Generalist agents can prove the Riemann hypothesis (soon). But can they **understand expert
+> surgical tasks** in the real world?*
+
+Surgical data are scarce and hard to share, so the usual recipe of large-scale pretraining plus
+domain fine-tuning does not transfer easily. Human trainees learn differently: they look closely
+at the scene and look things up in references, demonstrations and prior cases. We ask whether
+general-purpose MLLM agents can do the same, in two steps:
+
+| | Question | Gap | In this repository |
+|---|---|---|---|
+| **1 · Understand** | What does an MLLM know about surgery? | knowledge gap | **Stage I**: zero-shot evaluation on SurgKnowBench |
+| **2 · Solve** | Do MLLM agents know how to solve it? | epistemic gap | **Stage II**: agents with tools in SurgAgentGym, searching SurgWiki |
+| 3 · Evolve | Can MLLM agents improve themselves? | — | ongoing work |
+
+## 📦 What's Inside
 
 - **🩺 SurgKnowBench.** A diagnostic benchmark that harmonizes **11 public surgical datasets**
   over **7 procedures** into **7 tasks** in three domains: spatial recognition, temporal reasoning
@@ -180,6 +191,19 @@ bootstrap with 1,000 resamples.
   change in both directions: tool access alone does not solve subjective tasks.
 - 🧠 **Where agents fail.** Trajectory analysis locates the bottlenecks in formulating queries,
   integrating imperfect evidence, and grounding retrieved evidence in the final answer.
+
+## 🎯 Takeaway
+
+> *Generalist agents shouldn't only know **what is lacking** (knowledge gap), but also **how to
+> bridge the gap** (epistemic gap).*
+
+- **Knowledge gap.** MLLMs lack surgical knowledge, but as agents they do go looking for what is
+  missing.
+- **Epistemic gap.** Bridging it takes three skills that current agents have not mastered:
+
+| Ask | Doubt | Ground |
+|---|---|---|
+| Query the right source, e.g. a visual case rather than a textbook "golden answer" | Withstand noisy evidence instead of letting it override correct perception | Use the evidence that was retrieved instead of ignoring it |
 
 ## ⚙️ Installation
 
