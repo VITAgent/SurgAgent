@@ -44,7 +44,7 @@ Without `MINERU_SERVER_URL`, `parse_pdf` falls back to a local Docling parse (`p
 Then run the staged pipeline:
 
 ```bash
-python scripts/rebuild_kb.py --table-image-model jina-v4
+python scripts/rebuild_kb.py
 ```
 
 | Stage | Function | Output (under `derived/kb_v2/`) |
@@ -56,7 +56,7 @@ python scripts/rebuild_kb.py --table-image-model jina-v4
 | 5 Filtering + embedding | `run_stage5_metadata_embedding` | `stage5_embeddings/<source_id>/{items.jsonl,embeddings.npy,item_ids.json}` (+ image sidecars) |
 | Output | `build_stage_output_index` | `output/_merged/`, `output/index/{qdrant/,bm25_tokens.json,manifest.json}` |
 
-Text is embedded with `jina-embeddings-v4` (2048-d). With `--table-image-model jina-v4`, table and figure crops also get an image vector in the same space. `--from-stage`/`--to-stage` rerun a span; `--resume` reuses existing artifacts.
+Text is embedded with `jina-embeddings-v4` (2048-d); table and figure crops also get an image vector in the same space (`--table-image-model jina-v4`, the default). `--from-stage`/`--to-stage` rerun a span; `--resume` reuses existing artifacts.
 
 ### 2. Tutorial videos (SurgLaVi)
 
@@ -81,10 +81,10 @@ The second step writes `raw_data/knowledge_base/chunks/case_record_curated/`, wh
 ### 4. Add tutorial and case chunks to the index
 
 ```bash
-python scripts/ingest_legacy_kb.py --source-type all
+python scripts/ingest_legacy_kb.py
 ```
 
-This embeds the transcripts and case statements with `jina-embeddings-v4` and appends them to the existing collection. Tutorial-video frames additionally get one image vector per clip: the 4 frames `retrieve()` shows (`--frames-per-clip`) are image-embedded with `jina-embeddings-v4` and mean-pooled. This needs the `image` vector space created in step 1 by `--table-image-model jina-v4`. Case-record frames are stored in the payload (`image_paths`) and returned with the hit, but not embedded.
+This embeds the transcripts and case statements with `jina-embeddings-v4` and appends them to the existing collection. Tutorial-video frames additionally get one image vector per clip: the 4 frames `retrieve()` shows (`--frames-per-clip`) are image-embedded with `jina-embeddings-v4` and mean-pooled. This needs the `image` vector space that step 1 creates. Case-record frames are stored in the payload (`image_paths`) and returned with the hit, but not embedded.
 
 ## Retrieval
 

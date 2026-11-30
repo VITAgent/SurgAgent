@@ -94,7 +94,7 @@ def _selected_sources(args: argparse.Namespace) -> list[str]:
     return selected
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Rebuild the KB-v2 staged ingest pipeline.")
     parser.add_argument(
         "--from-stage",
@@ -176,11 +176,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--table-image-model",
-        default="none",
+        default="jina-v4",
         choices=["none", "jina-v4", "colpali"],
         help=(
-            "Optional visual table/figure image sidecar model. Use jina-v4 "
-            "to keep text and images in one vector space."
+            "Image embeddings for table and figure crops (default: jina-v4, "
+            "the same vector space as the text). 'none' builds a text-only "
+            "index without the image vector space."
         ),
     )
     parser.add_argument(
@@ -214,7 +215,11 @@ def main() -> None:
         default=None,
         help="Compatibility alias for --to-stage.",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
 
     if args.stop_after and args.to_stage == "output":
         args.to_stage = args.stop_after

@@ -20,16 +20,16 @@ locations of ``scripts/knowledge_base/build_dataset_chunks.py`` and
 ``scripts/knowledge_base/build_surglavi_chunks.py``.
 
 Usage:
-    python scripts/ingest_legacy_kb.py --source-type all
+    python scripts/ingest_legacy_kb.py
 
     # Data kept elsewhere:
-    python scripts/ingest_legacy_kb.py --source-type all \\
+    python scripts/ingest_legacy_kb.py \\
         --source-root <dir with case_record_curated/ and tutorial_video/ chunk JSONLs> \\
         --data-root   <dataset frame root, i.e. the repo's data/ layout> \\
         --repo-root   <root that tutorial frame_ids are relative to>
 
-    # Smoke (50 chunks mix of case + tutorial)
-    python scripts/ingest_legacy_kb.py --source-type all --limit 25
+    # Smoke (case + tutorial, 25 chunks per file)
+    python scripts/ingest_legacy_kb.py --limit 25
 """
 
 from __future__ import annotations
@@ -112,14 +112,13 @@ def _load_tutorial_items(
     return items
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "--source-type",
         choices=("case", "tutorial", "all"),
-        default="tutorial",
-        help=("Which side(s) to ingest (default: tutorial). Pass 'case' or "
-              "'all' to ingest case_record chunks as well."),
+        default="all",
+        help="Which side(s) to ingest (default: %(default)s).",
     )
     parser.add_argument(
         "--source-root", type=Path, default=_DEFAULT_SOURCE_ROOT,
@@ -190,7 +189,11 @@ def main() -> int:
         "--dry-run", action="store_true",
         help="Load + embed but skip Qdrant upsert (writes per-source artifacts only).",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     stage5_root = (
         args.stage5_root if args.stage5_root is not None
