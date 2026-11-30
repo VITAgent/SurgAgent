@@ -536,6 +536,18 @@
    "modified": false
   },
   {
+   "path": "docs/assets/stage2_delta_heatmap.png",
+   "origin": "added_for_release"
+  },
+  {
+   "path": "docs/assets/surgknowbench_stage1_leaderboard.svg",
+   "origin": "added_for_release"
+  },
+  {
+   "path": "docs/assets/teaser.png",
+   "origin": "added_for_release"
+  },
+  {
    "path": "docs/benchmarks.md",
    "origin": "paper_commit",
    "source_sha256": "f336abf7acba8f1b3966828b59b1b925d8c76775d8335b7d4903d2ef6af73ad5",
@@ -686,6 +698,10 @@
    "note": "earlier task-template revision recovered from the source repository history; documentation only"
   },
   {
+   "path": "docs/provenance.md",
+   "origin": "added_for_release"
+  },
+  {
    "path": "docs/random_majority_baselines.md",
    "origin": "paper_commit",
    "source_sha256": "3f2b9ce6bc1f04472abec2525e44e952184518ca00ecd34ddb756afc11fd11a7",
@@ -699,6 +715,12 @@
    "path": "docs/retrieve_pipeline.md",
    "origin": "paper_commit",
    "source_sha256": "81a9a1707cbdcd3df5da73baacc25506c62efb0770f2906dd6cf5228dcc5168d",
+   "modified": true
+  },
+  {
+   "path": "docs/validation.md",
+   "origin": "bootstrap_import",
+   "source_sha256": "142f684bc02dc6e10fb7789ba9761171d0f59dcb3e9927d8dcff3a4e59f8257e",
    "modified": true
   },
   {
