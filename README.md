@@ -10,6 +10,7 @@
 <p>
   <a href="https://vitagent.github.io/"><b>🌐 Project Page</b></a> &nbsp;•&nbsp;
   <a href="https://arxiv.org/abs/2611.11437"><b>📄 Paper</b></a> &nbsp;•&nbsp;
+  <a href="https://gengyuanmax.github.io/surgeon/poster/"><b>🖼️ Poster</b></a> &nbsp;•&nbsp;
   <a href="#results"><b>🏆 Leaderboard</b></a> &nbsp;•&nbsp;
   <a href="docs/reproduce.md"><b>📖 Reproduction Guide</b></a>
 </p>
@@ -17,6 +18,7 @@
 <p>
   <a href="https://arxiv.org/abs/2611.11437"><img src="https://img.shields.io/badge/arXiv-2611.11437-b31b1b.svg?logo=arxiv&logoColor=white" alt="arXiv"></a>
   <a href="https://vitagent.github.io/"><img src="https://img.shields.io/badge/Project-Page-0e6b65.svg" alt="Project Page"></a>
+  <a href="https://gengyuanmax.github.io/surgeon/poster/"><img src="https://img.shields.io/badge/NeurIPS-Poster-1d5fbf.svg" alt="Poster"></a>
   <img src="https://img.shields.io/badge/NeurIPS%202026-Evaluations%20%26%20Datasets-6b4ea8.svg" alt="NeurIPS 2026 Evaluations & Datasets Track">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey.svg" alt="License: CC BY-NC 4.0"></a>
   <img src="https://img.shields.io/badge/Python-3.10%E2%80%933.12-3776ab.svg?logo=python&logoColor=white" alt="Python 3.10–3.12">
@@ -32,10 +34,10 @@
   <sub><sup>*</sup>Project lead &nbsp; <sup>†</sup>Equal contribution</sub>
 </p>
 
-<img src="docs/assets/poster_storyline.png" alt="The paper at a glance: motivation, evaluation with SurgAgentGym, takeaway" width="92%">
+<a href="https://gengyuanmax.github.io/surgeon/poster/"><img src="docs/assets/poster_storyline.png" alt="The paper at a glance: motivation, evaluation with SurgAgentGym, takeaway" width="92%"></a>
 
-<p><sub><b>The paper at a glance</b> (from our NeurIPS 2026 poster): from the <b>motivation</b>, through the
-<b>evaluation</b> of generalist agents in SurgAgentGym, to the <b>takeaway</b>.</sub></p>
+<p><sub><b>The paper at a glance</b> (from our <a href="https://gengyuanmax.github.io/surgeon/poster/">NeurIPS 2026 poster</a>): from the <b>motivation</b>, through the
+<b>evaluation</b> of generalist agents in SurgAgentGym, to the <b>takeaway</b>. <a href="https://gengyuanmax.github.io/surgeon/poster/">See the full poster →</a></sub></p>
 
 </div>
 
