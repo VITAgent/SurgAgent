@@ -94,7 +94,7 @@ def _selected_sources(args: argparse.Namespace) -> list[str]:
     return selected
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Rebuild the KB-v2 staged ingest pipeline.")
     parser.add_argument(
         "--from-stage",
@@ -112,7 +112,9 @@ def main() -> None:
         default=None,
         help=(
             "Optional source subset. Examples: sages_guidelines tg18_guidelines "
-            "statpearls open_manual_surgery cholect50_case_library"
+            "statpearls books open_manual_surgery. The CholecT50 case library "
+            "(cholect50_case_library, train split only) is opt-in; SurgWiki case "
+            "records come from build_dataset_chunks.py + ingest_legacy_kb.py."
         ),
     )
     parser.add_argument(
@@ -155,7 +157,7 @@ def main() -> None:
         help=(
             "Hosted embed-server URL (e.g. http://localhost:8080). When set, "
             "stage 5 routes all encoding through the server instead of loading "
-            "the model locally. Use with scripts/embed_server.py on a GPU host."
+            "the model locally (see scripts/embed_server.py)."
         ),
     )
     parser.add_argument(
@@ -174,11 +176,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--table-image-model",
-        default="none",
+        default="jina-v4",
         choices=["none", "jina-v4", "colpali"],
         help=(
-            "Optional visual table/figure image sidecar model. Use jina-v4 "
-            "to keep text and images in one vector space."
+            "Image embeddings for table and figure crops (default: jina-v4, "
+            "the same vector space as the text). 'none' builds a text-only "
+            "index without the image vector space."
         ),
     )
     parser.add_argument(
@@ -205,14 +208,18 @@ def main() -> None:
     parser.add_argument(
         "--skip-cases",
         action="store_true",
-        help="Exclude case-library sources.",
+        help="Exclude the opt-in case-library source if it was selected.",
     )
     parser.add_argument(
         "--stop-after",
         default=None,
         help="Compatibility alias for --to-stage.",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
 
     if args.stop_after and args.to_stage == "output":
         args.to_stage = args.stop_after

@@ -47,9 +47,10 @@ the order.
 | Script | Purpose |
 |---|---|
 | `fetch_open_manual_surgery.py`, `parse_all_guidelines.py`, `start_mineru_server.py` | Fetch PDF/HTML sources and parse them with MinerU |
-| `rebuild_kb.py` | Staged ingest: classify → layout → visual handling → chunk → embed/index |
-| `knowledge_base/` | Tutorial-video (SurgLaVi) and case-record chunks, embeddings, validation |
-| `embed_server.py`, `backfill_table_images.py`, `reembed_enriched_tables.py` | Remote embedding server and table-image enrichment |
+| `rebuild_kb.py` | Staged ingest of the text sources: classify → layout → visual handling → chunk → embed/index |
+| `knowledge_base/` | Tutorial-video (SurgLaVi) and case-record chunks, case-record selection, validation |
+| `ingest_legacy_kb.py` | Embed tutorial-video and case-record chunks and add them to the index |
+| `embed_server.py`, `backfill_table_images.py` | Remote embedding server and table-image enrichment |
 
 Source documents are not redistributed; see
 [`../surgagent/knowledge_base/README.md`](../surgagent/knowledge_base/README.md).

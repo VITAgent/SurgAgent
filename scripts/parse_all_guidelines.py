@@ -1,4 +1,4 @@
-"""Batch-parse KB source PDFs via MinerU and save results to external drive.
+"""Batch-parse KB source PDFs via MinerU into the KB source-data root.
 
 Covers: SAGES, TG18, WSES guidelines, textbooks, Vanderbilt Open Manual
 documents, and StatPearls articles.
@@ -8,14 +8,18 @@ Usage
     export MINERU_SERVER_URL=http://localhost:8888
     python scripts/parse_all_guidelines.py
 
+    # Write somewhere other than the default source-data root
+    # (surgagent/knowledge_base/data/source_data, or $SURGAGENT_KB_SOURCE_DATA):
+    python scripts/parse_all_guidelines.py --output-root /path/to/source_data
+
     # StatPearls only:
     python scripts/parse_all_guidelines.py --sources statpearls
 
     # Vanderbilt Open Manual only:
     python scripts/parse_all_guidelines.py --sources open_manual_surgery --output-suffix _hybrid
 
-Output structure on the target drive
--------------------------------------
+Output structure
+----------------
     <output_root>/
       sages_guidelines/
         <guideline_id>/
@@ -65,7 +69,10 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT  # noqa: E402
+from surgagent.knowledge_base.ingest._paths import (  # noqa: E402
+    SOURCE_DATA_ROOT,
+    SOURCES_ROOT,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,7 +85,8 @@ log = logging.getLogger(__name__)
 # Configuration
 # ---------------------------------------------------------------------------
 
-KB_SOURCES = Path("kb_source_collection/kb_pipeline/sources")
+# Collected guideline/textbook PDFs (repo-relative, see ingest._paths).
+KB_SOURCES = SOURCES_ROOT
 
 # Standard guideline collections (PDF at <dir>/content.pdf).
 # "books" follows the same on-disk shape (one subdir per book, content.pdf
@@ -91,14 +99,11 @@ GUIDELINE_SOURCES = [
     "books",
 ]
 
-# Parsed-source staging root (shared with the ingest pipeline; set
-# SURGAGENT_SSD_DATA_ROOT to place it on external storage).
-OUTPUT_ROOT = SSD_DATA_ROOT
-
-# StatPearls: staged under <OUTPUT_ROOT>/_statpearls_source/<entry>/;
-# the PDF is at <dir>/source/NBK*.browser-rendered.pdf
-STATPEARLS_SOURCE = OUTPUT_ROOT / "_statpearls_source"
-OPEN_MANUAL_SOURCE = OUTPUT_ROOT / "_open_manual_surgery_source"
+# Staged downloads under the source-data root:
+#   _statpearls_source/<nbk_id>/source/NBK*.browser-rendered.pdf
+#   _open_manual_surgery_source/<entry_id>/content.pdf
+STATPEARLS_STAGING_DIR = "_statpearls_source"
+OPEN_MANUAL_STAGING_DIR = "_open_manual_surgery_source"
 
 MINERU_URL = os.environ.get("MINERU_SERVER_URL", "")
 
@@ -107,12 +112,19 @@ MINERU_URL = os.environ.get("MINERU_SERVER_URL", "")
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _find_all_guidelines(sources: list[str] | None = None) -> list[tuple[str, Path]]:
+def _find_all_guidelines(
+    source_data_root: Path,
+    sources: list[str] | None = None,
+) -> list[tuple[str, Path]]:
     """Return list of (source_name, article_dir) for every parseable PDF found.
 
+    source_data_root: directory holding the staged StatPearls / Open Manual
+        downloads (see ``STATPEARLS_STAGING_DIR`` / ``OPEN_MANUAL_STAGING_DIR``).
     sources: if given, limit to these source names (e.g. ["statpearls"])
     """
     result = []
+    statpearls_source = source_data_root / STATPEARLS_STAGING_DIR
+    open_manual_source = source_data_root / OPEN_MANUAL_STAGING_DIR
 
     # Standard guideline sources (PDF at <dir>/content.pdf)
     for source_name in GUIDELINE_SOURCES:
@@ -127,18 +139,18 @@ def _find_all_guidelines(sources: list[str] | None = None) -> list[tuple[str, Pa
 
     # StatPearls (PDF at <dir>/source/NBK*.browser-rendered.pdf)
     if not sources or "statpearls" in sources:
-        if not STATPEARLS_SOURCE.exists():
-            log.warning("StatPearls source not found, skipping: %s", STATPEARLS_SOURCE)
+        if not statpearls_source.exists():
+            log.warning("StatPearls source not found, skipping: %s", statpearls_source)
         else:
-            for article_dir in sorted(STATPEARLS_SOURCE.glob("nbk*")):
+            for article_dir in sorted(statpearls_source.glob("nbk*")):
                 if article_dir.is_dir():
                     result.append(("statpearls", article_dir))
 
     if not sources or "open_manual_surgery" in sources:
-        if not OPEN_MANUAL_SOURCE.exists():
-            log.warning("Open Manual source not found, skipping: %s", OPEN_MANUAL_SOURCE)
+        if not open_manual_source.exists():
+            log.warning("Open Manual source not found, skipping: %s", open_manual_source)
         else:
-            for article_dir in sorted(OPEN_MANUAL_SOURCE.iterdir()):
+            for article_dir in sorted(open_manual_source.iterdir()):
                 if article_dir.is_dir() and (article_dir / "content.pdf").exists():
                     result.append(("open_manual_surgery", article_dir))
 
@@ -238,6 +250,14 @@ def main() -> None:
         help="Limit to specific sources, e.g. --sources statpearls sages_guidelines",
     )
     ap.add_argument(
+        "--output-root", type=Path, default=SOURCE_DATA_ROOT,
+        help=(
+            "Source-data root: holds the staged StatPearls / Open Manual "
+            "downloads and receives the parsed outputs "
+            "(default: %(default)s; override with $SURGAGENT_KB_SOURCE_DATA)."
+        ),
+    )
+    ap.add_argument(
         "--output-suffix", default="",
         help="Suffix appended to each source output dir, e.g. --output-suffix _hybrid",
     )
@@ -255,14 +275,11 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if not OUTPUT_ROOT.parent.exists():
-        log.error("Parsed-source root parent does not exist: %s (set SURGAGENT_SSD_DATA_ROOT)", OUTPUT_ROOT)
-        sys.exit(1)
-
-    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+    output_root = args.output_root.expanduser().resolve()
+    output_root.mkdir(parents=True, exist_ok=True)
 
     suffix = args.output_suffix
-    articles = _find_all_guidelines(sources=args.sources)
+    articles = _find_all_guidelines(output_root, sources=args.sources)
     if args.shard:
         try:
             offset_str, modulo_str = args.shard.split("/")
@@ -276,14 +293,14 @@ def main() -> None:
         articles = [a for i, a in enumerate(articles) if i % modulo == offset]
         log.info("Shard %d/%d: %d -> %d entries", offset, modulo, before, len(articles))
     log.info("Found %d PDFs to process", len(articles))
-    log.info("Output root: %s", OUTPUT_ROOT)
+    log.info("Output root: %s", output_root)
     if suffix:
         log.info("Output suffix: %s", suffix)
 
     results = {"ok": 0, "skip": 0, "fail": 0}
 
     for i, (source_name, article_dir) in enumerate(articles, 1):
-        output_dir = OUTPUT_ROOT / (source_name + suffix) / article_dir.name
+        output_dir = output_root / (source_name + suffix) / article_dir.name
         done_marker = output_dir / "parsed_elements.json"
 
         log.info("[%d/%d] %s/%s", i, len(articles), source_name, article_dir.name)

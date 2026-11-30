@@ -1,7 +1,7 @@
 """Local table-image backfill for MinerU-parsed ``parsed_elements.json`` files.
 
 This module intentionally does **not** use Docling, MinerU, or any external
-API. It walks existing document folders under ``Research_data``, uses already
+API. It walks existing document folders under ``SOURCE_DATA_ROOT``, uses already
 saved table images as the primary source of truth, reconstructs a conservative
 table matrix from OCR bounding boxes, and writes enriched JSON sidecars without
 touching the original ``parsed_elements.json``.
@@ -25,7 +25,7 @@ from urllib.parse import quote
 import numpy as np
 from PIL import Image
 
-from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT
+from surgagent.knowledge_base.ingest._paths import SOURCE_DATA_ROOT
 from surgagent.knowledge_base.ingest.parse_pdf import _table_markdown_quality
 
 DEFAULT_SOURCE_ORDER = (
@@ -917,7 +917,7 @@ def backfill_document(
 
 def run_table_image_backfill(
     *,
-    root: Path = SSD_DATA_ROOT,
+    root: Path = SOURCE_DATA_ROOT,
     sources: tuple[str, ...] = DEFAULT_SOURCE_ORDER,
     dry_run: bool = False,
     entry_id: str | None = None,
@@ -1059,7 +1059,7 @@ def export_markdown_versions_document(
 
 def export_markdown_versions(
     *,
-    root: Path = SSD_DATA_ROOT,
+    root: Path = SOURCE_DATA_ROOT,
     sources: tuple[str, ...] = DEFAULT_SOURCE_ORDER,
     input_filename: str = "parsed_elements.enriched.json",
     output_dirname: str = "tables_md_agent_v2",

@@ -240,32 +240,23 @@ def normalize_publication_date(record: dict[str, Any]) -> str | None:
 
 
 def infer_source_type(record: dict[str, Any]) -> str:
+    """Return the record's ``source_type``, classifying it only when missing.
+
+    Every producer (the chunker, the case-library builder and the
+    case_record / tutorial_video loader) already sets ``source_type``. The
+    fallback reuses the chunker's classifier so there is a single source of
+    truth for the mapping.
+    """
     source_type = record.get("source_type")
     if source_type:
         return str(source_type)
 
-    source_id = str(record.get("source_id", "")).lower()
-    source_family = str(record.get("source_family", "")).lower()
-    document_type = str(record.get("document_type", "")).lower()
-    html_source_type = str(record.get("html_source_type", "")).lower()
+    from surgagent.knowledge_base.ingest.chunk import (  # noqa: PLC0415
+        infer_doc_type,
+        infer_source_type as classify_source_type,
+    )
 
-    if (
-        "open_manual" in source_id
-        or "open_manual" in source_family
-        or "open manual of surgery" in document_type
-    ):
-        return "open_manual"
-    if "guideline" in source_id or "guideline" in document_type:
-        return "guideline"
-    if "statpearls" in source_id or html_source_type:
-        return "textbook"
-    if "book" in source_id or "textbook" in source_family or "textbook" in document_type:
-        return "textbook"
-    if "video" in source_id or record.get("url"):
-        return "tutorial_video"
-    if "case" in source_id:
-        return "case_record"
-    return "guideline"
+    return classify_source_type(infer_doc_type(record.get("source_id")))
 
 
 def infer_procedure(record: dict[str, Any]) -> list[str]:
@@ -438,11 +429,22 @@ def purge_record(record: dict[str, Any]) -> dict[str, Any] | None:
     return purged
 
 
+# Clip sources whose text is a short caption or a template sentence. Distinct
+# clips legitimately share the same text, so they are never deduplicated by
+# text -- in a full rebuild just as when they are appended to an index.
+CLIP_SOURCE_TYPES = frozenset({"tutorial_video", "case_record"})
+
+
 def purge_records(
     records: list[dict[str, Any]],
     *,
     deduplicate: bool = True,
 ) -> list[dict[str, Any]]:
+    """Clean records and, if ``deduplicate``, drop repeated document text.
+
+    Deduplication only applies to text documents; tutorial_video and
+    case_record chunks (``CLIP_SOURCE_TYPES``) are always kept.
+    """
     seen: set[str] = set()
     purged_records: list[dict[str, Any]] = []
 
@@ -450,7 +452,7 @@ def purge_records(
         purged = purge_record(record)
         if purged is None:
             continue
-        if deduplicate:
+        if deduplicate and purged.get("source_type") not in CLIP_SOURCE_TYPES:
             normalized = re.sub(r"\s+", " ", purged["text"]).strip().lower()
             fingerprint = hashlib.sha1(normalized.encode("utf-8")).hexdigest()
             if fingerprint in seen:

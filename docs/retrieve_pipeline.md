@@ -1,11 +1,12 @@
 # Retrieve Pipeline
 
-The `retrieve()` tool is the agent's interface to the surgical
-knowledge base (`surgagent_kb_v2`, served by Qdrant over HTTP). This
-doc describes the **current production pipeline**: what the agent
-sees, what runs internally per call, and the per-episode budget.
+The `retrieve()` tool is the agent's interface to the SurgWiki
+knowledge base (Qdrant collection `surgagent_kb_v2`). This doc
+describes the retrieval pipeline: what the agent sees, what runs
+internally per call, and the per-episode budget.
 
-For what's actually inside the KB, see [`kb_contents.md`](kb_contents.md).
+For the source types and how the index is built, see
+[`surgagent/knowledge_base/README.md`](../surgagent/knowledge_base/README.md).
 
 ---
 
@@ -43,9 +44,9 @@ in the next turn — see §6.
     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
     │ Qdrant text  │     │ Qdrant image │     │ BM25 sidecar │
     │ vector top-N │     │ vector top-N │     │ top-100      │
-    │ FILTER:      │     │ FILTER:      │     │ then         │
-    │ source_type  │     │ source_type  │     │ post-filter  │
-    │              │     │ if present   │     │ source_type  │
+    │ FILTER:      │     │ FILTER:      │     │ FILTER:      │
+    │ source_type  │     │ source_type  │     │ source_type  │
+    │              │     │ if present   │     │ score > 0    │
     └──────┬───────┘     └──────┬───────┘     └──────┬───────┘
            │ rank_text          │ rank_image          │ rank_bm25
            └────────────────────┴────────────┬────────┘
@@ -87,8 +88,8 @@ in the next turn — see §6.
 | Stage | Purpose | Notes |
 |---|---|---|
 | **text-vector top-100** | semantic text recall | Qdrant native filter on `source_type` (no Python post-filter); jina-v4 text vector |
-| **image-vector top-100** | visual/table recall | Runs when the collection has the `image` named vector; same source filter; Jina-v4 image vectors share the text embedding space |
-| **BM25 top-100** | lexical recall | local sidecar, then Python `source_type` post-filter (BM25 index covers all sources) |
+| **image-vector top-100** | visual recall | Runs when the collection has the `image` named vector; same source filter. Tables and figures have one image vector per crop, tutorial clips one mean-pooled vector of their frames; Jina-v4 image vectors share the text embedding space |
+| **BM25 top-100** | lexical recall | local sidecar; only chunks of the selected `source_type` are ranked (membership read from Qdrant with the same filter as the dense pass, cached per source); chunks without a lexical match (score 0) are not ranked |
 | **union by unit_id** | combine pools | deduplicates text and image representations of the same table/chunk before scoring |
 | **RRF (k=60)** | score-free fusion | sums `1/(60+r_i)` over text-vector, image-vector, and BM25 rankings, where `r_i` is the 1-based rank in ranking `i`; missing rankings contribute 0 |
 | **top-30 by RRF** | cheap pool compression | drops the long tail before the expensive cross-encoder |
@@ -101,14 +102,13 @@ candidates regardless of the corpus size.
 
 ### Why source-filter at the KB level (and not as a re-rank prior)
 
-An earlier version of the pipeline returned a fixed *modality-diversified*
-pair (1 video + 1 text). A 661-query empirical analysis confirmed that **agents
-ask source-specific knowledge questions**, not modality-balanced
-ones — they explicitly want "the criterion in a guideline" or "an
-example from a labeled case". So the agent picks the source upfront,
-the KB filters at query time, and the result is a single best chunk
-within that source. This eliminates the prior flow's cross-modality
-ambiguity.
+An earlier version returned a fixed *modality-diversified* pair
+(1 video + 1 text). Agents, however, ask **source-specific knowledge
+questions** — they explicitly want "the criterion in a guideline" or
+"an example from a labeled case" (see §9). So the agent picks the
+source upfront, the KB filters at query time, and the result is a
+single best chunk within that source. This removes the cross-modality
+ambiguity of the paired result.
 
 ---
 
@@ -135,12 +135,13 @@ perspective. This is the explicit triangulation pattern.
 ```
 per source_type:  ≤ 2 calls
 total per episode: no explicit cap (4 sources × 2 = 8 max)
-within same source: 2nd call's query must be materially different
-                    from the 1st (cosine similarity < 0.95 over the
-                    KB's jina-v4 encoder)
+within same source: a later call's query must be materially different
+                    from every earlier one (cosine similarity < 0.95
+                    over the KB's jina-v4 encoder)
 ```
 
-Constants live in `envs/surgagentgym/env.py`:
+Defaults live in `envs/surgagentgym/env.py`; a condition can override the
+per-source budget and the enabled sources (see §8):
 
 ```python
 MAX_RETRIEVE_CALLS_PER_SOURCE: int = 2
@@ -247,7 +248,7 @@ the agent *which* rule fired, *current usage*, and *what to do next*.
 ## 8. Configuration knobs
 
 Lives in each retrieve-enabled condition YAML
-(`configs/conditions/{C2,C2R}.yaml`) under `retrieval:`:
+(`configs/conditions/*.yaml`) under `retrieval:`:
 
 ```yaml
 retrieval:
@@ -257,18 +258,31 @@ retrieval:
   prefetch_bm25:     100                 # BM25 top-N before fusion
   rrf_k:             60                  # RRF dampening constant
   rerank_top_n:      30                  # docs sent to cross-encoder
-  rerank_floor:      0.3                 # legacy; unused by source-filtered top-1 path
+  # optional, used by the ablation conditions:
+  exclude_source_ids: [books]            # drop source ids from every pool
+  max_calls_per_source: 2                # per-source retrieve() budget
+  source_types: [guideline, textbook, tutorial_video, case_record]
 ```
 
-Defaults mirror `DEFAULT_RETRIEVAL` in `qdrant_kb.py` so omitting the
-block in a condition YAML still gives you the standard pipeline.
+Defaults mirror `DEFAULT_RETRIEVAL` in `qdrant_kb.py` and the constants in
+`env.py`, so omitting a key still gives you the standard pipeline. The
+retrieval ablations are ready-made conditions:
+
+| Condition | Change vs. C2 |
+|---|---|
+| `C2-Open` | SurgWiki-Open: `exclude_source_ids: [books]` (no commercial reference textbooks) |
+| `C2-Budget1` / `C2-Budget3` | `max_calls_per_source: 1` / `3` |
+| `C2-NoCase` | `source_types` without `case_record` |
+
+The tool description and schema follow `source_types` and
+`max_calls_per_source`; with the defaults they are unchanged.
 
 ---
 
 ## 9. Empirical justification (why this design)
 
-From an internal sweep report —
-analysis of 661 real `retrieve()` queries from prior C2 episodes:
+Internal analysis of 661 real `retrieve()` queries from earlier C2
+pilot episodes (intent classes are not exclusive):
 
 | Intent class | Fraction of queries |
 |---|---:|

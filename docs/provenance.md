@@ -41,7 +41,7 @@ Behaviour of the paper settings is unchanged. The changes are:
 - **Data.** Templates and label spaces are tracked. SurgKnowBench-Hard is released as an id
   list. Checksum manifests use the paths of a local build.
 - **Portability.** Machine-specific paths, host names and user names are removed (the SurgWiki
-  source root is now `SURGAGENT_SSD_DATA_ROOT`). The `kb` extra declares `peft` and
+  source root is now `SURGAGENT_KB_SOURCE_DATA`). The `kb` extra declares `peft` and
   `kb-ingest` declares `lxml`. Packaging fixes from the bootstrap import (scripts and configs
   in the wheel, lazy ingest imports) are carried over.
 - **Tests.** Stale expectations and data-dependent tests are skipped with stated reasons

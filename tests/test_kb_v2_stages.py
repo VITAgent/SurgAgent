@@ -55,6 +55,12 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def test_case_library_is_not_in_default_sources() -> None:
+    from surgagent.knowledge_base.ingest.staged_pipeline import DEFAULT_SOURCE_SELECTION
+
+    assert "cholect50_case_library" not in DEFAULT_SOURCE_SELECTION
+
+
 def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path: Path) -> None:
     sources_root = tmp_path / "sources"
     statpearls_dir = sources_root / "statpearls" / "NBKTEST001"
@@ -73,11 +79,17 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
     )
 
     cholect50_root = tmp_path / "cholect50"
+    # Evaluation splits exist on disk but must never be classified.
+    for held_out in ("val", "test"):
+        _write_jsonl(
+            cholect50_root / held_out / "triplet_detection.jsonl",
+            [{"id": f"cholect50-triplet_detection-{held_out}-VID02-000001", "answer": []}],
+        )
     _write_jsonl(
-        cholect50_root / "val" / "triplet_detection.jsonl",
+        cholect50_root / "train" / "triplet_detection.jsonl",
         [
             {
-                "id": "cholect50-triplet_detection-val-VID01-000001",
+                "id": "cholect50-triplet_detection-train-VID01-000001",
                 "answer": ["<grasper, grasp, gallbladder>"],
                 "context": {
                     "surgery_type": "laparoscopic cholecystectomy",
@@ -87,7 +99,7 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
                 "metadata": {
                     "dataset": "cholect50",
                     "task": "triplet_detection",
-                    "split": "val",
+                    "split": "train",
                     "video_id": "VID01",
                     "frame_id": 1,
                 },
@@ -99,12 +111,14 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
     classified = classify_sources(
         selected_sources=["statpearls", "cholect50_case_library"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=cholect50_root,
     )
 
     statpearls = next(item for item in classified if item.source_family == "statpearls")
-    case_source = next(item for item in classified if item.source_family == "case_library")
+    case_sources = [item for item in classified if item.source_family == "case_library"]
+    assert [item.entry_id for item in case_sources] == ["triplet_detection_train"]
+    case_source = case_sources[0]
 
     assert statpearls.ingest_route == "statpearls_pdf_first"
     assert "pdf" in statpearls.input_assets
@@ -114,8 +128,8 @@ def test_classify_sources_detects_statpearls_pdf_first_and_case_library(tmp_path
 
 
 def test_classify_sources_detects_open_manual_as_own_category(tmp_path: Path) -> None:
-    ssd_root = tmp_path / "ssd"
-    entry_dir = ssd_root / "open_manual_surgery_hybrid" / "midline-abdominal-incision"
+    source_data_root = tmp_path / "source_data"
+    entry_dir = source_data_root / "open_manual_surgery_hybrid" / "midline-abdominal-incision"
     entry_dir.mkdir(parents=True)
     (entry_dir / "content.pdf").write_bytes(b"%PDF-1.4")
     (entry_dir / "parsed_elements.json").write_text(
@@ -138,7 +152,7 @@ def test_classify_sources_detects_open_manual_as_own_category(tmp_path: Path) ->
     classified = classify_sources(
         selected_sources=["open_manual_surgery"],
         sources_root=tmp_path / "sources",
-        ssd_root=ssd_root,
+        source_data_root=source_data_root,
         cholect50_root=tmp_path / "cholect50",
     )
 
@@ -228,7 +242,7 @@ def test_stage2_layout_supports_statpearls_html_only_fallback(tmp_path: Path) ->
     classified_path, _ = run_stage1_classification(
         selected_sources=["statpearls"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
     run_stage2_layout(classified_path=classified_path)
@@ -287,7 +301,7 @@ def test_stage3_visual_handling_writes_markdown_debug_artifacts(tmp_path: Path) 
     classified_path, _ = run_stage1_classification(
         selected_sources=["statpearls"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
     run_stage2_layout(classified_path=classified_path)
@@ -814,7 +828,7 @@ def test_stage2_layout_runs_docling_preflight_for_guideline_pdfs(
     classified_path, _ = run_stage1_classification(
         selected_sources=["sages_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
     )
 
@@ -861,7 +875,7 @@ def test_stage1_resume_is_invalidated_when_selected_sources_change(tmp_path: Pat
     classified_path, manifest_path = run_stage1_classification(
         selected_sources=["sages_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
         resume=False,
     )
@@ -877,7 +891,7 @@ def test_stage1_resume_is_invalidated_when_selected_sources_change(tmp_path: Pat
     classified_path, manifest_path = run_stage1_classification(
         selected_sources=["tg18_guidelines"],
         sources_root=sources_root,
-        ssd_root=tmp_path / "ssd",
+        source_data_root=tmp_path / "source_data",
         cholect50_root=tmp_path / "cholect50",
         resume=True,
     )
@@ -1021,3 +1035,33 @@ def test_build_index_rejects_partial_image_sidecar_overrides(
     resolved_kwargs = {key: derived / value for key, value in kwargs.items()}
     with pytest.raises(ValueError, match=expected):
         build_index(data_root=tmp_path, **resolved_kwargs)
+
+
+def test_build_index_keeps_clip_chunks_with_identical_text(tmp_path: Path) -> None:
+    """A full rebuild must keep the same clips an incremental append keeps.
+
+    Distinct tutorial / case clips can share a caption or template sentence;
+    only repeated document text is deduplicated.
+    """
+    derived = tmp_path / "derived" / "guidelines"
+    shared_doc = "The critical view of safety has three criteria that must all be met."
+    shared_clip = "During cholecystectomy, the following surgical instruments are visible: grasper."
+    items = [
+        {"item_id": "book__a", "source_id": "books", "source_type": "textbook", "text": shared_doc},
+        {"item_id": "book__b", "source_id": "books", "source_type": "textbook", "text": shared_doc},
+        {"item_id": "tut__a", "source_id": "tutorial_video", "source_type": "tutorial_video", "text": shared_clip},
+        {"item_id": "tut__b", "source_id": "tutorial_video", "source_type": "tutorial_video", "text": shared_clip},
+        {"item_id": "case__a", "source_id": "case_record", "source_type": "case_record", "text": shared_clip},
+        {"item_id": "case__b", "source_id": "case_record", "source_type": "case_record", "text": shared_clip},
+    ]
+    _write_jsonl(derived / "page_items.jsonl", items)
+    (derived / "item_ids.json").write_text(
+        json.dumps([item["item_id"] for item in items]), encoding="utf-8"
+    )
+    np.save(str(derived / "embeddings.npy"), np.eye(len(items), 3, dtype=np.float32) + 0.1)
+
+    manifest = build_index(data_root=tmp_path)
+
+    tokens = json.loads((default_index_dir(tmp_path) / "bm25_tokens.json").read_text(encoding="utf-8"))
+    assert manifest["num_records"] == 5
+    assert sorted(tokens) == ["book__a", "case__a", "case__b", "tut__a", "tut__b"]

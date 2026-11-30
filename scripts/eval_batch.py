@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import envs  # noqa: F401 – registers built-in environments
 
 from scripts.run_batch import build_benchmark
+from configs import CONDITIONS
 from surgagent.benchmark.base import BenchmarkConfig
 from surgagent.runners.batch import BatchRunner
 
@@ -189,7 +190,7 @@ def parse_args():
     p.add_argument(
         "--condition",
         default="C0",
-        choices=["C0", "C1", "C2", "C2R"],
+        choices=list(CONDITIONS),
         help="Knowledge condition used for the recorded run",
     )
     p.add_argument(

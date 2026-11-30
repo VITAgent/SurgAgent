@@ -1,12 +1,14 @@
-"""Qdrant-backed knowledge base with hybrid dense + sparse retrieval.
+"""Qdrant-backed SurgWiki knowledge base with hybrid dense + sparse retrieval.
 
-Replaces the former ChromaKnowledgeBase per #86. The collection uses Qdrant
-named vector spaces (``text`` and optionally ``image`` for Jina-v4 visual
-table/figure embeddings). BM25 sparse scoring remains local (rank-bm25 over a
-tokenised sidecar); fusion and retrieval priors run in Python.
+The collection uses Qdrant named vector spaces (``text`` and optionally
+``image`` for Jina-v4 visual table/figure embeddings). BM25 sparse scoring is
+local (rank-bm25 over a tokenised sidecar); fusion runs in Python.
 
-The ``retrieve()`` surface is the #88 interface contract -- the agent sees
-the same signature regardless of which vector DB sits behind it.
+Two entry points:
+
+* ``retrieve()`` -- the agent-facing contract used by the ``retrieve`` tool:
+  source-filtered hybrid recall, RRF fusion, cross-encoder rerank, top-1.
+* ``search()`` -- a top-K weighted hybrid used by the evaluation harness.
 """
 
 from __future__ import annotations
@@ -61,18 +63,15 @@ _RERANK_PREFETCH_MULTIPLIER = 10
 # ``alpha_rerank * rerank_norm + (1 - alpha_rerank) * hybrid_norm``.
 _DEFAULT_ALPHA_RERANK = None
 
-# Modality buckets for ``search_diversified()``. The pipeline returns at
-# most one chunk from each side (best video + best text) so the agent
-# always sees both modalities when both have a relevant hit. Locked to
-# code (not config) — these are an identity feature of the diversified
-# pipeline, not a tunable knob.
+# Sources whose hits carry multi-frame clips; ``retrieve`` subsamples their
+# frames to the ``video_frames`` budget.
 VIDEO_SOURCES = frozenset({"tutorial_video"})
-TEXT_SOURCES = frozenset({"textbook", "guideline", "case_record"})
 
-# Default ``retrieval:`` block — knobs for the RRF + rerank + diversify
-# pipeline. Each retrieve-enabled condition YAML lists these explicitly
-# under ``retrieval:`` for visibility, but if any field is omitted the
-# value below is used. See ``docs/retrieve_pipeline.md`` for rationale.
+# Default ``retrieval:`` block — knobs for the source-filtered RRF + rerank
+# pipeline used by the agent-facing ``retrieve``. Each retrieve-enabled
+# condition YAML lists these explicitly under ``retrieval:`` for visibility,
+# but if any field is omitted the value below is used. See
+# ``docs/retrieve_pipeline.md`` for rationale.
 DEFAULT_RETRIEVAL: dict[str, Any] = {
     "rerank_enabled":   True,
     "rerank_model_key": "jina-reranker-v2",   # registry key (configs/kb/reranker_models.yaml)
@@ -80,7 +79,9 @@ DEFAULT_RETRIEVAL: dict[str, Any] = {
     "prefetch_bm25":    100,
     "rrf_k":            60,
     "rerank_top_n":     30,
-    "rerank_floor":     0.3,
+    # Source ids removed from every retrieve() pool, e.g. ["books"] for
+    # SurgWiki-Open (the corpus without commercial reference textbooks).
+    "exclude_source_ids": [],
 }
 
 
@@ -186,6 +187,14 @@ def _uniform_subsample(items: list[Any], n: int) -> list[Any]:
 
 
 def _default_index_root() -> Path:
+    """Index directory holding ``bm25_tokens.json`` (and embedded Qdrant storage).
+
+    ``SURGAGENT_KB_INDEX_PATH`` overrides the repo-relative default, e.g. when
+    Qdrant runs as a server and the index was built elsewhere.
+    """
+    override = os.environ.get("SURGAGENT_KB_INDEX_PATH")
+    if override:
+        return Path(override).expanduser()
     here = Path(__file__).resolve().parent / "data"
     return here / "derived" / "kb_v2" / "output" / "index"
 
@@ -254,11 +263,13 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         path:               Local on-disk Qdrant path (embedded mode). If neither
                             ``url`` nor ``path`` is given, ``path`` defaults to
                             ``<index_path>/qdrant``.
-        collection_name:    Qdrant collection (default ``surgagent_kb``).
+        collection_name:    Qdrant collection (default ``surgagent_kb_v2``).
         index_path:         Directory containing ``bm25_tokens.json`` and the
                             optional embedded Qdrant storage.
-        alpha:              Dense/sparse fusion weight in ``[0, 1]``
+        alpha:              Dense/sparse fusion weight in ``[0, 1]`` for the
+                            top-K ``search`` used by the evaluation harness
                             (default 0.7; 1.0 = dense only, 0.0 = BM25 only).
+                            The agent-facing ``retrieve`` uses RRF instead.
         embed_model_key:    Registry key from
                             ``configs/kb/embedding_models.yaml`` (preferred;
                             guarantees encoder parity with the indexed corpus).
@@ -292,21 +303,8 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                             ``alpha * rerank + (1 - alpha) * hybrid``;
                             useful when the reranker score is noisier than
                             the hybrid baseline (e.g. cheap baseline reranker).
-        query_rewriter_kind: One of ``None`` (default, off) / ``"rule_based"``
-                            / ``"llm"`` / ``"hybrid"``. Enables the #90
-                            query-rewriting layer: paraphrases of the
-                            agent's query are used to retrieve additional
-                            dense candidates which are merged into the
-                            same hybrid + rerank pipeline.
-        hyde_enabled:       Bool toggle for the #90 HyDE layer. When
-                            true, the system asks an LLM to draft a
-                            hypothetical answer chunk; the chunk is
-                            dense-encoded and contributes its own
-                            dense candidate pool to the merge.
-        query_transform_config_path: Optional override path for the
-                            query-transform yaml.
-        query_transform_overrides: Optional dict of overrides applied
-                            on top of the yaml.
+        retrieval:          Optional ``retrieval:`` block from the condition
+                            YAML; see ``DEFAULT_RETRIEVAL``.
     """
 
     def setup(self) -> None:
@@ -334,20 +332,21 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         if self.url is None and self.path is None:
             self.path = str(self.index_path / "qdrant")
 
-        # Diversified-retrieve pipeline knobs (RRF + jina rerank +
-        # video/text diversification). Read from ``config["retrieval"]``
-        # if provided (each retrieve-enabled condition YAML has this
-        # block); fall back to ``DEFAULT_RETRIEVAL`` for any missing
-        # field. ``rerank_model_key`` here overrides the top-level
-        # ``rerank_model_key`` if specified, keeping the retrieval block
-        # self-contained.
+        # Agent-path pipeline knobs (RRF + jina rerank). Read from
+        # ``config["retrieval"]`` if provided (each retrieve-enabled
+        # condition YAML has this block); fall back to ``DEFAULT_RETRIEVAL``
+        # for any missing field. ``rerank_model_key`` here overrides the
+        # top-level ``rerank_model_key`` if specified, keeping the retrieval
+        # block self-contained.
         retrieval = {**DEFAULT_RETRIEVAL, **(self.config.get("retrieval") or {})}
         self._retrieval_rerank_enabled = bool(retrieval["rerank_enabled"])
         self._prefetch_dense = int(retrieval["prefetch_dense"])
         self._prefetch_bm25 = int(retrieval["prefetch_bm25"])
         self._rrf_k = int(retrieval["rrf_k"])
         self._rerank_top_n = int(retrieval["rerank_top_n"])
-        self._rerank_floor = float(retrieval["rerank_floor"])
+        self._exclude_source_ids: tuple[str, ...] = tuple(
+            _split_pipe(retrieval.get("exclude_source_ids"))
+        )
 
         # Reranker config (lazy-loaded — model only built on first use).
         self.rerank_model_key: str | None = (
@@ -377,157 +376,12 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
             )
         self._reranker = None  # built on first reranking call
 
-        # Query-transform config (lazy-loaded — rewriter / HyDE only built
-        # on first call, so callers with the toggle off see zero cost).
-        self.query_rewriter_kind: str | None = self.config.get("query_rewriter_kind")
-        self.hyde_enabled: bool = bool(self.config.get("hyde_enabled", False))
-        self.query_transform_config_path: str | None = self.config.get(
-            "query_transform_config_path"
-        )
-        self.query_transform_overrides: dict[str, Any] = (
-            dict(self.config.get("query_transform_overrides") or {})
-        )
-        self._query_rewriter = None  # built on first rewrite
-        self._hyde_generator = None  # built on first HyDE call
-        self._query_transform_config_cache: dict[str, Any] | None = None
-
         self._client = self._connect()
         self._has_image_vector = self._collection_has_vector(VECTOR_IMAGE)
-        self._sparse_index, self._tokens_by_id = self._load_bm25_sidecar()
-        self._encoder = self._build_encoder()
         self._record_count = self._count_records()
-
-    def _query_transform_config(self) -> dict[str, Any]:
-        """Cached merge of yaml + ``query_transform_overrides``.
-
-        Soft-fails on a malformed yaml: if any section is not a mapping
-        (e.g. ``defaults: 42`` accidentally set as a scalar), we log a
-        warning and treat that section as empty so retrieval still
-        works with the rewriter / HyDE turned on.
-        """
-        if self._query_transform_config_cache is not None:
-            return self._query_transform_config_cache
-        from surgagent.knowledge_base.query_transform import (  # noqa: PLC0415
-            load_query_transform_config,
-        )
-
-        try:
-            base = load_query_transform_config(self.query_transform_config_path)
-        except FileNotFoundError:
-            base = {}
-        if not isinstance(base, dict):
-            logger.warning(
-                "Query transform config root is not a mapping (%s); "
-                "ignoring file and falling back to empty config.",
-                type(base).__name__,
-            )
-            base = {}
-        merged: dict[str, Any] = {}
-        for section in ("defaults", "llm", "rule_based"):
-            raw_section = base.get(section)
-            if raw_section is None:
-                section_cfg: dict[str, Any] = {}
-            elif isinstance(raw_section, dict):
-                section_cfg = dict(raw_section)
-            else:
-                logger.warning(
-                    "Query transform yaml section %r is not a mapping (got %s); "
-                    "treating as empty.",
-                    section, type(raw_section).__name__,
-                )
-                section_cfg = {}
-            override = self.query_transform_overrides.get(section)
-            if isinstance(override, dict):
-                section_cfg.update(override)
-            elif override is not None:
-                logger.warning(
-                    "query_transform_overrides[%r] is not a mapping (got %s); "
-                    "ignoring.", section, type(override).__name__,
-                )
-            merged[section] = section_cfg
-        self._query_transform_config_cache = merged
-        return merged
-
-    def _build_query_rewriter(self):
-        """Lazy-load the configured query rewriter, or return ``None``.
-
-        Honours ``query_rewriter_kind``; when unset (default) returns
-        ``None`` and the rewriting path is skipped entirely.
-        """
-        if self.query_rewriter_kind is None:
-            return None
-        if self._query_rewriter is not None:
-            return self._query_rewriter
-        from surgagent.knowledge_base.query_transform import (  # noqa: PLC0415
-            create_query_rewriter,
-        )
-
-        try:
-            self._query_rewriter = create_query_rewriter(
-                self.query_rewriter_kind,
-                config=self._query_transform_config(),
-            )
-        except Exception as exc:  # noqa: BLE001 -- soft-fail, retrieval still works
-            logger.warning(
-                "Failed to build query rewriter %r (%s); rewriting disabled.",
-                self.query_rewriter_kind, exc,
-            )
-            self._query_rewriter = None
-        return self._query_rewriter
-
-    def _build_hyde_generator(self):
-        """Lazy-load the HyDE generator when ``hyde_enabled`` is true."""
-        if not self.hyde_enabled:
-            return None
-        if self._hyde_generator is not None:
-            return self._hyde_generator
-        from surgagent.knowledge_base.query_transform import (  # noqa: PLC0415
-            create_hyde_generator,
-        )
-
-        try:
-            self._hyde_generator = create_hyde_generator(
-                True, config=self._query_transform_config(),
-            )
-        except Exception as exc:  # noqa: BLE001 -- soft-fail
-            logger.warning(
-                "Failed to build HyDE generator (%s); HyDE disabled.", exc,
-            )
-            self._hyde_generator = None
-        return self._hyde_generator
-
-    def _expand_text_queries(self, query: str) -> list[str]:
-        """Return ``[query, *paraphrases]`` (deduplicated, original first)."""
-        if not query:
-            return []
-        out = [query]
-        rewriter = self._build_query_rewriter()
-        if rewriter is None:
-            return out
-        try:
-            paraphrases = rewriter.rewrite(query)
-        except Exception as exc:  # noqa: BLE001 -- soft-fail to original query
-            logger.warning("Query rewriter failed (%s); using raw query.", exc)
-            return out
-        seen = {query.lower()}
-        for p in paraphrases:
-            key = p.lower()
-            if key in seen or not p.strip():
-                continue
-            seen.add(key)
-            out.append(p)
-        return out
-
-    def _hyde_text(self, query: str) -> str:
-        """Return the hypothetical chunk for ``query`` or empty string."""
-        gen = self._build_hyde_generator()
-        if gen is None:
-            return ""
-        try:
-            return gen.generate(query)
-        except Exception as exc:  # noqa: BLE001 -- soft-fail
-            logger.warning("HyDE generation failed (%s); skipping.", exc)
-            return ""
+        self._sparse_index, self._tokens_by_id = self._load_bm25_sidecar()
+        self._bm25_rows_by_source: dict[str, np.ndarray] = {}
+        self._encoder = self._build_encoder()
 
     def _build_reranker(self):
         """Lazy-load the configured cross-encoder reranker.
@@ -622,8 +476,23 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         return False
 
     def _load_bm25_sidecar(self) -> tuple[_SparseIndex, dict[str, list[str]]]:
+        """Load the BM25 sidecar written next to the index by the build.
+
+        Retrieval is hybrid by design (dense + BM25), so a populated
+        collection without its sidecar is a configuration error rather than
+        a reason to fall back to dense-only search.
+        """
         tokens_path = self.index_path / "bm25_tokens.json"
         if not tokens_path.exists():
+            if self._record_count > 0:
+                raise FileNotFoundError(
+                    f"BM25 sidecar not found: {tokens_path}. Collection "
+                    f"{self.collection_name!r} has {self._record_count} points, "
+                    "but hybrid retrieval also needs the bm25_tokens.json written "
+                    "by the index build. Set index_path in the KB config or the "
+                    "SURGAGENT_KB_INDEX_PATH environment variable to the index "
+                    "directory that holds it."
+                )
             return _SparseIndex([]), {}
         data = json.loads(tokens_path.read_text(encoding="utf-8"))
         tokens_by_id = {str(k): [str(v) for v in vals] for k, vals in data.items()}
@@ -666,44 +535,30 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         self,
         query: str,
         *,
-        source_type: str | None = None,
+        source_type: str,
         video_frames: int | None = 4,
-        # Legacy arguments retained for backward compatibility with callers
-        # that still pass them; ignored by the diversified pipeline.
-        knowledge_type: str | None = None,  # noqa: ARG002
-        constraints: dict[str, Any] | None = None,  # noqa: ARG002
-        top_k: int | None = None,  # noqa: ARG002
     ) -> list[RetrievalResult]:
-        """Retrieve KB chunks for a natural-language knowledge-need query.
+        """Retrieve the best KB chunk for a natural-language knowledge-need query.
 
-        Interface contract (see issue #88)
-        ----------------------------------
         Agent's responsibility:
             1. Knowledge-gap identification.
             2. Knowledge-need articulation as a focused query.
-            3. Evidence integration after results return.
+            3. Choice of the knowledge source (``source_type``).
+            4. Evidence integration after results return.
 
-        System's responsibility (handled internally):
-            - Hybrid recall: dense top-N + BM25 top-N (independent).
+        System's responsibility (handled internally, see
+        :meth:`search_top1_by_source`):
+            - Source-filtered hybrid recall: dense top-N + BM25 top-N.
             - RRF fusion to compress the union into a rerank pool.
-            - Cross-encoder rerank (jina-reranker-v2 by default) for final
-              ordering.
-            - Modality diversification: best video + best text chunk.
-            - Result formatting with source, section, and confidence.
+            - Cross-encoder rerank (jina-reranker-v2 by default).
+            - Result formatting with source, section, and relevance score.
 
-        When ``source_type`` is provided (the agent path), the pipeline
-        narrows recall to that source, runs RRF + rerank as usual, and
-        returns the single best chunk (no diversification, no floor).
-        When omitted (eval / harness), falls back to the legacy
-        diversified flow (1 video + 1 text, with rerank floor).
-        For the legacy top-K hybrid, call :meth:`search` directly.
+        Returns at most one result. For a top-K view of raw candidates
+        (evaluation harness), call :meth:`search` directly.
         """
-        if source_type is not None:
-            units = self.search_top1_by_source(
-                query, source_type=source_type, return_level="full"
-            )
-        else:
-            units = self.search_diversified(query, return_level="full")
+        units = self.search_top1_by_source(
+            query, source_type=source_type, return_level="full"
+        )
         results: list[RetrievalResult] = []
         for unit in units:
             payload = getattr(unit, "_payload", {}) or {}
@@ -873,151 +728,6 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
             )
         return scores
 
-    def search_diversified(
-        self,
-        query: str,
-        *,
-        return_level: str = "full",
-    ) -> list[KnowledgeUnit]:
-        """Hybrid recall + RRF + cross-encoder rerank + modality diversify.
-
-        Pipeline (see ``docs/retrieve_pipeline.md``):
-            1. dense text top-N₁ from Qdrant.
-            2. dense image top-N₁ from Qdrant when the collection has the
-               ``image`` named vector.
-            3. bm25 top-N₁ from local sidecar (independent).
-            4. union by unit_id; fetch payloads for bm25-only items.
-            5. RRF over all available rankings; missing rank contributes 0.
-            6. take top-N₂ by RRF as the rerank pool.
-            7. cross-encoder rerank on the top-N₂ via the registry-loaded
-               reranker (``self._build_reranker()``).
-            8. floor: drop items below ``rerank_floor`` rerank score.
-            9. partition by source_type → pick best video + best text.
-            10. return ``[best_video?, best_text?]`` (length 0/1/2).
-
-        Returns ``KnowledgeUnit`` objects with ``relevance_score`` set to
-        the rerank score (in ``[0, 1]``). All tunable params are read
-        from the ``retrieval:`` block of the active KB config.
-        """
-        if return_level not in {"summary", "full"}:
-            raise ValueError("return_level must be 'summary' or 'full'")
-        if self._record_count == 0:
-            return []
-
-        # ---------- 1. dense text/image top-N₁ ----------
-        dense_rankings, payloads_by_uid, point_id_by_uid = self._dense_rankings(
-            query,
-            qdrant_filter=None,
-            prefetch_depth=self._prefetch_dense,
-        )
-
-        # ---------- 2. bm25 top-N₁ (independent) ----------
-        bm25_unit_ids, _bm25_scores = self._bm25_topn(query, self._prefetch_bm25)
-
-        # ---------- 3. union + fetch missing payloads ----------
-        union_uids = self._ordered_union(*dense_rankings.values(), bm25_unit_ids)
-        if not union_uids:
-            return []
-        missing = [uid for uid in union_uids if uid not in payloads_by_uid]
-        if missing:
-            pts = self._client.retrieve(
-                collection_name=self.collection_name,
-                ids=[_qdrant_point_id(uid) for uid in missing],
-                with_payload=True,
-            )
-            for p in pts:
-                pl = p.payload or {}
-                uid = str(pl.get("unit_id", ""))
-                if uid:
-                    payloads_by_uid[uid] = pl
-                    point_id_by_uid[uid] = str(p.id)
-
-        # ---------- 4. RRF fusion ----------
-        rrf_scores = self._rrf_scores(
-            union_uids,
-            [*dense_rankings.values(), bm25_unit_ids],
-        )
-
-        # ---------- 5. top-N₂ by RRF ----------
-        if len(union_uids) > self._rerank_top_n:
-            part = np.argpartition(-rrf_scores, self._rerank_top_n)[: self._rerank_top_n]
-            top_idx = part[np.argsort(-rrf_scores[part])]
-        else:
-            top_idx = np.argsort(-rrf_scores)
-        top_uids = [union_uids[int(i)] for i in top_idx]
-        top_payloads = [payloads_by_uid.get(uid, {}) for uid in top_uids]
-
-        # ---------- 6. rerank ----------
-        rerank_arr: np.ndarray
-        if self._retrieval_rerank_enabled:
-            reranker = self._build_reranker()
-            if reranker is not None:
-                docs = [_doc_text_for_rerank(p) for p in top_payloads]
-                try:
-                    rerank_arr = np.asarray(
-                        reranker.rerank(query, docs), dtype=np.float32
-                    ).reshape(-1)
-                    if rerank_arr.size != len(top_uids):
-                        logger.warning(
-                            "Reranker returned %d scores for %d docs; "
-                            "falling back to RRF order.",
-                            rerank_arr.size, len(top_uids),
-                        )
-                        rerank_arr = rrf_scores[top_idx].astype(np.float32)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "Reranker %r failed (%s); falling back to RRF order.",
-                        self.rerank_model_key, exc,
-                    )
-                    rerank_arr = rrf_scores[top_idx].astype(np.float32)
-                sel_signal = "rrf+rerank"
-                floor = self._rerank_floor
-            else:
-                rerank_arr = rrf_scores[top_idx].astype(np.float32)
-                sel_signal = "rrf"
-                floor = 0.0
-        else:
-            rerank_arr = rrf_scores[top_idx].astype(np.float32)
-            sel_signal = "rrf"
-            floor = 0.0
-
-        # ---------- 7-8. partition + diversify ----------
-        video_idx = [
-            i for i, p in enumerate(top_payloads)
-            if p.get("source_type") in VIDEO_SOURCES
-        ]
-        text_idx = [
-            i for i, p in enumerate(top_payloads)
-            if p.get("source_type") in TEXT_SOURCES
-        ]
-        best_video = max(video_idx, key=lambda i: rerank_arr[i]) if video_idx else None
-        best_text  = max(text_idx,  key=lambda i: rerank_arr[i]) if text_idx  else None
-
-        picks: list[tuple[int, str]] = []
-        if best_video is not None and float(rerank_arr[best_video]) >= floor:
-            picks.append((best_video, "video"))
-        if best_text is not None and float(rerank_arr[best_text]) >= floor:
-            picks.append((best_text, "text"))
-
-        units: list[KnowledgeUnit] = []
-        for local_idx, side in picks:
-            uid = top_uids[local_idx]
-            point_id = point_id_by_uid.get(uid, str(_qdrant_point_id(uid)))
-            unit = self._payload_to_unit(point_id, top_payloads[local_idx], return_level)
-            setattr(unit, "relevance_score", float(rerank_arr[local_idx]))
-            setattr(unit, "_payload", top_payloads[local_idx])
-            setattr(unit, "_modality_side", side)
-            units.append(unit)
-        logger.debug(
-            "search_diversified: signal=%s n_dense=%d n_bm25=%d "
-            "n_union=%d after_rrf=%d picks=%d",
-            sel_signal,
-            sum(len(ids) for ids in dense_rankings.values()),
-            len(bm25_unit_ids),
-            len(union_uids), len(top_uids), len(units),
-        )
-        return units
-
     def search_top1_by_source(
         self,
         query: str,
@@ -1027,13 +737,12 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
     ) -> list[KnowledgeUnit]:
         """Source-filtered hybrid recall + RRF + rerank → top-1.
 
-        Variant of :meth:`search_diversified` used by the agent-facing
-        ``retrieve`` tool. The agent picks one of the four
-        ``SourceType`` values and we constrain the recall pool to that
-        source, run the same RRF + cross-encoder rerank stack, and
-        return the single best chunk. No modality diversification, no
-        rerank floor — even a low-scoring single hit is surfaced so the
-        agent can judge for itself.
+        Used by the agent-facing ``retrieve`` tool. The agent picks one
+        ``SourceType`` and we constrain the recall pool to that source,
+        fuse the dense (text + optional image vector) and BM25 rankings
+        with RRF, rerank the top candidates with the cross-encoder, and
+        return the single best chunk. There is no score floor — even a
+        low-scoring hit is surfaced so the agent can judge for itself.
         """
         if return_level not in {"summary", "full"}:
             raise ValueError("return_level must be 'summary' or 'full'")
@@ -1045,7 +754,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         if self._record_count == 0:
             return []
 
-        qdrant_filter = self._build_qdrant_filter({"source_type": source_type})
+        qdrant_filter = self._source_filter(source_type)
 
         # ---------- 1. dense text/image top-N₁ (filter applied at Qdrant) ----------
         dense_rankings, payloads_by_uid, point_id_by_uid = self._dense_rankings(
@@ -1054,10 +763,14 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
             prefetch_depth=self._prefetch_dense,
         )
 
-        # ---------- 2. bm25 top-N₁, then post-filter by source_type ----------
-        bm25_unit_ids_raw, _ = self._bm25_topn(query, self._prefetch_bm25)
-        # Fetch payloads for any BM25-only candidates so we can read their
-        # source_type. Dense already populated payloads_by_uid for its hits.
+        # ---------- 2. bm25 top-N₁ within the same source ----------
+        # The source filter is applied before ranking, exactly as for the
+        # dense pass: BM25 ranks only the chunks of ``source_type``.
+        bm25_unit_ids_raw, _ = self._bm25_topn(
+            query, self._prefetch_bm25, source_type=source_type
+        )
+        # Fetch payloads for BM25-only candidates (dense already populated
+        # payloads_by_uid for its hits).
         missing = [uid for uid in bm25_unit_ids_raw if uid not in payloads_by_uid]
         if missing:
             pts = self._client.retrieve(
@@ -1071,6 +784,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                 if uid:
                     payloads_by_uid[uid] = pl
                     point_id_by_uid[uid] = str(p.id)
+        # Safety net: keep only hits whose stored payload confirms the source.
         bm25_unit_ids = [
             uid for uid in bm25_unit_ids_raw
             if payloads_by_uid.get(uid, {}).get("source_type") == source_type
@@ -1135,10 +849,8 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         uid = top_uids[best]
         point_id = point_id_by_uid.get(uid, str(_qdrant_point_id(uid)))
         unit = self._payload_to_unit(point_id, top_payloads[best], return_level)
-        side = "video" if source_type in VIDEO_SOURCES else "text"
         setattr(unit, "relevance_score", float(rerank_arr[best]))
         setattr(unit, "_payload", top_payloads[best])
-        setattr(unit, "_modality_side", side)
         logger.debug(
             "search_top1_by_source: signal=%s source=%s n_dense=%d "
             "n_bm25=%d n_union=%d after_rrf=%d",
@@ -1154,11 +866,10 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         top_k: int = 5,
         return_level: str = "summary",
     ) -> list[KnowledgeUnit]:
-        # Legacy weighted-sum hybrid + main's #105 rerank-on-top-K. Kept
-        # for eval / harness / hard-negatives generation that need a
-        # top-K view of raw candidates rather than the diversified ≤2
-        # picks. The agent path goes through ``retrieve()`` →
-        # ``search_diversified()`` since the RRF + diversify rewrite.
+        # Weighted-sum hybrid + optional rerank-on-top-K. Used by the
+        # evaluation harness / hard-negative nomination, which need a top-K
+        # view of raw candidates. The agent path goes through
+        # ``retrieve()`` → ``search_top1_by_source()``.
         if return_level not in {"summary", "full"}:
             raise ValueError("return_level must be 'summary' or 'full'")
         if top_k <= 0 or self._record_count == 0:
@@ -1167,26 +878,14 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         qdrant_filter = self._build_qdrant_filter(filters)
         prefetch_depth = max(_PREFETCH_DEPTH, top_k * 20)
 
-        # Stage 0 (optional): query rewriting + HyDE expansion. Each
-        # produces additional dense queries whose top-N candidate pools
-        # are merged with the raw-query pool by max(score) per id. The
-        # raw query is always included so the merge is at least as good
-        # as the un-expanded baseline.
-        text_queries = self._expand_text_queries(query)
-        hyde_text = self._hyde_text(query)
-
-        ids, payloads, dense_scores = self._dense_multi_query_pool(
-            text_queries=text_queries,
-            hyde_text=hyde_text,
+        ids, payloads, dense_scores = self._dense_pool(
+            query,
             qdrant_filter=qdrant_filter,
             prefetch_depth=prefetch_depth,
         )
         if not ids:
             return []
 
-        # Sparse candidates: BM25 always uses the ORIGINAL agent query —
-        # paraphrases would dilute the term-frequency signal that BM25
-        # depends on, and HyDE's hypothetical text is not a query.
         sparse_scores = self._bm25_scores_for_ids(query, ids)
 
         hybrid = self.alpha * _rescale(dense_scores) + (1.0 - self.alpha) * _rescale(
@@ -1216,33 +915,52 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         return units
 
     # ------------------------------------------------------------------
-    # Multi-query candidate pool (rewriter + HyDE)
+    # Dense candidate pool (text + optional image vectors)
     # ------------------------------------------------------------------
 
-    def _dense_multi_query_pool(
+    def _dense_pool(
         self,
+        query: str,
         *,
-        text_queries: list[str],
-        hyde_text: str,
         qdrant_filter: Any,
         prefetch_depth: int,
     ) -> tuple[list[str], dict[str, dict[str, Any]], "np.ndarray"]:
-        """Run dense retrieval for each query and merge the candidate pools.
+        """Run dense retrieval for ``query`` over the text and image vectors.
 
-        Per-id score is ``max`` over all queries that returned the id —
-        this is equivalent to "any-query relevance" and avoids the
-        averaging trap where a paraphrase that doesn't rank a chunk at
-        all would silently down-weight a strong original-query hit.
-
-        Returns ``(ids, payloads_by_id, dense_scores)`` aligned with the
-        post-merge candidate set. ``dense_scores`` is the per-id max
-        across queries; downstream BM25 + hybrid + rerank operate on
-        this merged pool exactly as on a single-query pool.
+        The query embedding is searched against the ``text`` named vector and,
+        when the collection has one, the ``image`` named vector. A chunk found
+        by both keeps its higher score. Returns ``(ids, payloads_by_id,
+        dense_scores)`` aligned with the merged candidate set. A failing
+        encoder or vector query is logged and contributes no candidates.
         """
         per_id_dense: dict[str, float] = {}
         per_id_payload: dict[str, dict[str, Any]] = {}
 
-        def _absorb(hits: list[Any]) -> None:
+        try:
+            q_vec = self._encoder.encode_one(query).astype(np.float32)
+        except Exception as exc:  # noqa: BLE001 -- soft-fail to empty pool
+            logger.warning("Encoder failed on query %r (%s); skipping.", query, exc)
+            return [], {}, np.zeros(0, dtype=np.float32)
+
+        vector_names = [VECTOR_TEXT]
+        if getattr(self, "_has_image_vector", False):
+            vector_names.append(VECTOR_IMAGE)
+        for vector_name in vector_names:
+            try:
+                hits = self._client.query_points(
+                    collection_name=self.collection_name,
+                    query=q_vec.tolist(),
+                    using=vector_name,
+                    limit=prefetch_depth,
+                    with_payload=True,
+                    query_filter=qdrant_filter,
+                ).points
+            except Exception as exc:  # noqa: BLE001 -- soft-fail per vector
+                logger.warning(
+                    "Qdrant %s-vector query failed on %r (%s); skipping.",
+                    vector_name, query, exc,
+                )
+                continue
             for h in hits or []:
                 payload = h.payload or {}
                 uid = str(payload.get("unit_id") or h.id)
@@ -1251,55 +969,6 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                     per_id_dense[uid] = score
                 if uid not in per_id_payload:
                     per_id_payload[uid] = payload
-
-        def _query_named_vectors(q_vec: np.ndarray, q_label: str) -> None:
-            vector_names = [VECTOR_TEXT]
-            if getattr(self, "_has_image_vector", False):
-                vector_names.append(VECTOR_IMAGE)
-            for vector_name in vector_names:
-                try:
-                    hits = self._client.query_points(
-                        collection_name=self.collection_name,
-                        query=q_vec.tolist(),
-                        using=vector_name,
-                        limit=prefetch_depth,
-                        with_payload=True,
-                        query_filter=qdrant_filter,
-                    ).points
-                except Exception as exc:  # noqa: BLE001 -- soft-fail per vector
-                    logger.warning(
-                        "Qdrant %s-vector query failed on %r (%s); skipping.",
-                        vector_name,
-                        q_label,
-                        exc,
-                    )
-                    continue
-                _absorb(hits)
-
-        # Text queries (raw + rewriter paraphrases). A transient Qdrant
-        # error on a single paraphrase must not abort the whole search,
-        # otherwise enabling the rewriter would multiply the failure
-        # probability versus the single-query baseline. Each per-query
-        # encoder + query_points pair is wrapped independently; failed
-        # queries simply contribute no candidates and the merge falls
-        # back to whatever the surviving queries returned.
-        for q_text in text_queries:
-            try:
-                q_vec = self._encoder.encode_one(q_text).astype(np.float32)
-            except Exception as exc:  # noqa: BLE001 -- soft-fail per-query
-                logger.warning("Encoder failed on query %r (%s); skipping.", q_text, exc)
-                continue
-            _query_named_vectors(q_vec, q_text)
-
-        # HyDE: encode the hypothetical chunk text and treat it as one
-        # more dense query. We never feed HyDE's hypothetical text to
-        # BM25 because it isn't a query — it's a synthetic answer.
-        if hyde_text:
-            try:
-                hyde_vec = self._encoder.encode_one(hyde_text).astype(np.float32)
-                _query_named_vectors(hyde_vec, "hyde")
-            except Exception as exc:  # noqa: BLE001 -- soft-fail
-                logger.warning("HyDE retrieval failed (%s); skipping HyDE pool.", exc)
 
         ids = list(per_id_dense.keys())
         if not ids:
@@ -1479,27 +1148,81 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                 out[j] = full[idx]
         return out
 
-    def _bm25_topn(self, query: str, n: int) -> tuple[list[str], np.ndarray]:
-        """Independent BM25 top-N retrieval over the full corpus.
+    def _bm25_topn(
+        self, query: str, n: int, *, source_type: str
+    ) -> tuple[list[str], np.ndarray]:
+        """BM25 top-N among the chunks of one ``source_type``.
 
-        Used by :meth:`search_diversified` to give BM25 its own
-        candidate slate (instead of merely re-scoring dense's pool).
-        Returns ``(unit_ids, scores)`` already sorted descending by
-        BM25 score.
+        Used by :meth:`search_top1_by_source` to give BM25 its own candidate
+        slate (instead of merely re-scoring dense's pool). The source filter
+        is applied *before* ranking, so small sources (case records,
+        guidelines) are not crowded out by the large ones. Chunks without
+        any lexical match (score <= 0) are not ranked. Returns
+        ``(unit_ids, scores)`` sorted by descending BM25 score; ties keep
+        sidecar order, so results are deterministic.
         """
-        if not self._tokens_by_id:
-            return [], np.zeros(0, dtype=np.float32)
+        empty: tuple[list[str], np.ndarray] = ([], np.zeros(0, dtype=np.float32))
+        if not self._tokens_by_id or n <= 0:
+            return empty
+        rows = self._bm25_rows_for_source(source_type)
+        if rows.size == 0:
+            return empty
         full = self._sparse_index.score(query)
         if full.size == 0:
-            return [], np.zeros(0, dtype=np.float32)
-        n = min(n, full.size)
-        if n >= full.size:
-            order = np.argsort(-full)
-        else:
-            part = np.argpartition(-full, n)[:n]
-            order = part[np.argsort(-full[part])]
-        unit_ids = [self._bm25_order[int(i)] for i in order]
-        return unit_ids, full[order].astype(np.float32)
+            return empty
+        scores = full[rows]
+        matched = scores > 0
+        rows, scores = rows[matched], scores[matched]
+        order = np.argsort(-scores, kind="stable")[:n]
+        unit_ids = [self._bm25_order[int(i)] for i in rows[order]]
+        return unit_ids, scores[order].astype(np.float32)
+
+    def _bm25_rows_for_source(self, source_type: str) -> np.ndarray:
+        """Row indices of the BM25 sidecar whose chunk belongs to ``source_type``.
+
+        Membership is read from Qdrant with the same payload filter the dense
+        pass uses, so both passes see exactly the same pool. Cached per
+        source for the lifetime of the KB instance.
+        """
+        cache = getattr(self, "_bm25_rows_by_source", None)
+        if cache is None:
+            cache = self._bm25_rows_by_source = {}
+        if source_type in cache:
+            return cache[source_type]
+
+        qdrant_filter = self._source_filter(source_type)
+        rows: list[int] = []
+        offset = None
+        while True:
+            points, offset = self._client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=qdrant_filter,
+                limit=10_000,
+                offset=offset,
+                with_payload=["unit_id"],
+                with_vectors=False,
+            )
+            for point in points or []:
+                uid = str((point.payload or {}).get("unit_id") or "")
+                row = self._bm25_index_by_id.get(uid)
+                if row is not None:
+                    rows.append(row)
+            if offset is None:
+                break
+        cache[source_type] = np.asarray(sorted(set(rows)), dtype=np.int64)
+        return cache[source_type]
+
+    def _source_filter(self, source_type: str):
+        """Qdrant filter for the retrieve() pool of one source.
+
+        Shared by the dense and the BM25 pass so both rank exactly the same
+        chunks; honours ``exclude_source_ids`` (e.g. SurgWiki-Open).
+        """
+        filters: dict[str, Any] = {"source_type": source_type}
+        excluded = getattr(self, "_exclude_source_ids", ())
+        if excluded:
+            filters["exclude_source_id"] = list(excluded)
+        return self._build_qdrant_filter(filters)
 
     def _build_qdrant_filter(self, filters: dict[str, Any] | None):
         if not filters:
@@ -1507,6 +1230,7 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
         from qdrant_client.http import models as qmodels
 
         must: list[Any] = []
+        must_not: list[Any] = []
         for key, value in filters.items():
             if key in {"procedure", "phase"}:
                 values = _split_pipe(value)
@@ -1551,7 +1275,17 @@ class QdrantKnowledgeBase(BaseKnowledgeBase):
                         range=qmodels.Range(lte=str(value)),
                     )
                 )
-        return qmodels.Filter(must=must) if must else None
+            elif key == "exclude_source_id":
+                values = _split_pipe(value)
+                if values:
+                    must_not.append(
+                        qmodels.FieldCondition(
+                            key="source_id", match=qmodels.MatchAny(any=values)
+                        )
+                    )
+        if not must and not must_not:
+            return None
+        return qmodels.Filter(must=must or None, must_not=must_not or None)
 
     def _payload_to_unit(
         self,

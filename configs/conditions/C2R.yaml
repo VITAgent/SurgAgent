@@ -2,9 +2,8 @@ name: C2R
 description: Pure retrieval condition. Retrieve + submit tools, no perceive.
 tools: []
 enable_retrieve: true
-kb_variant: pilot
 
-# Retrieval pipeline (RRF + jina rerank + diversify).
+# Retrieval pipeline (source-filtered RRF + jina rerank, top-1).
 # Values mirror C2 so this condition isolates the effect of removing perceive.
 retrieval:
   rerank_enabled:    true
@@ -13,4 +12,3 @@ retrieval:
   prefetch_bm25:     100
   rrf_k:             60
   rerank_top_n:      30
-  rerank_floor:      0.3

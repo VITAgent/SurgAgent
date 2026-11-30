@@ -40,6 +40,7 @@ from scripts.run_openai_batch_loop import (
     _snapshot_env_state,
     _task_ids_for,
 )
+from configs import CONDITIONS
 from surgagent.agents.claude_agent import ClaudeAgent
 from surgagent.agents.structured_output.base import LLMResponse, ParsedText
 from surgagent.core.schema import AgentStep, StepRecord, ToolSchema, ValidationResult
@@ -84,7 +85,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--max-frames", type=int, default=None)
     p.add_argument("--reasoning-mode", default=None, choices=["on", "off"])
     p.add_argument("--enable-cot-prompt", action="store_true")
-    p.add_argument("--condition", default="C1", choices=["C0", "C1", "C2", "C2R"])
+    p.add_argument("--condition", default="C1", choices=list(CONDITIONS))
     p.add_argument("--visual-config", default="V1")
     p.add_argument("--no-tool", action="store_true")
     p.add_argument("--contract", default=None)

@@ -92,7 +92,9 @@ episodes. `MAX_TASKS=5` makes a quick smoke run.
 **SurgWiki.** C2 and C2R need the SurgWiki index: the Qdrant collection `surgagent_kb_v2` with
 its BM25 sidecar, jina-embeddings-v4 query encoder and jina-reranker-v2. Point `QDRANT_URL` at a
 Qdrant server holding it, or build it locally under
-`surgagent/knowledge_base/data/derived/kb_v2/output/index/`. The build pipeline
+`surgagent/knowledge_base/data/derived/kb_v2/output/index/`. The BM25 sidecar
+(`bm25_tokens.json`) must be in that directory or in `SURGAGENT_KB_INDEX_PATH`; a populated
+collection without it is rejected. The build pipeline
 (`scripts/parse_all_guidelines.py` → `scripts/rebuild_kb.py`, with tutorial-video and
 case-record chunks from `scripts/knowledge_base/`) is described in
 [`../surgagent/knowledge_base/README.md`](../surgagent/knowledge_base/README.md). Source

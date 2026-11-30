@@ -47,6 +47,7 @@ from scripts.run_openai_batch import (
     _extract_message_content,
     _usage_from_batch_body,
 )
+from configs import CONDITIONS
 from surgagent.agents.structured_output.base import LLMResponse, ParsedText
 from surgagent.core.schema import (
     ActionCall,
@@ -112,7 +113,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument(
         "--condition",
         default="C1",
-        choices=["C0", "C1", "C2", "C2R"],
+        choices=list(CONDITIONS),
         help="Knowledge condition used for the run",
     )
     p.add_argument("--visual-config", default="V1", help="Visual config profile")

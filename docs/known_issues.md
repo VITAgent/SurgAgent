@@ -76,7 +76,9 @@ and VID75 (8 chunks) is the CholecT50 tool-localization test video.
 The SurgWiki source documents (textbooks, guidelines, StatPearls, SurgLaVi tutorial clips) are
 not redistributed, and no index is shipped. The build pipeline is in `surgagent/knowledge_base/`
 and `scripts/knowledge_base/`, but it has not been re-run end-to-end for this release. The
-paper's SurgWiki-Open configuration (Tab. 25) is not included as a ready-made config.
+paper's retrieval ablations are available as conditions: SurgWiki-Open (Tab. 25) as `C2-Open`,
+the retrieve budgets k = 1 and 3 as `C2-Budget1` / `C2-Budget3`, and C2 without the
+case_record source as `C2-NoCase`.
 
 ## 8. Not included
 

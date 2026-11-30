@@ -44,10 +44,9 @@ Any GPU host with Python 3.10+::
     # Optional: export EMBED_SERVER_API_KEY=...
     uvicorn scripts.embed_server:app --host 0.0.0.0 --port 8080
 
-Then from the Mac::
+Then from the client machine, e.g.::
 
-    python scripts/run_embedding_ablation.py \\
-        --models bge-large-en-v1.5 e5-large-v2 \\
+    python scripts/rebuild_kb.py --from-stage stage5 \\
         --remote-endpoint http://<gpu-host>:8080 \\
         --remote-api-key-env EMBED_SERVER_API_KEY
 """

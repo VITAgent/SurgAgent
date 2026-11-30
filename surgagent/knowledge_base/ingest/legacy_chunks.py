@@ -1,30 +1,33 @@
-"""Loader for pre-segmented case-record + tutorial-video chunks (issue #121).
+"""Loader for pre-segmented case-record + tutorial-video chunks.
 
 Reads the JSONL files produced under
-``raw_data/knowledge_base/chunks/{case_record,tutorial_video}/``, resolves the per-chunk frame paths against
-the canonical ``data/`` (case_record) or ``raw_data/`` (tutorial_video)
-trees, and yields ingest-pipeline-shaped item dicts ready for
+``raw_data/knowledge_base/chunks/{case_record,tutorial_video}/`` by
+``scripts/knowledge_base/build_dataset_chunks.py`` and
+``scripts/knowledge_base/build_surglavi_chunks.py``, resolves the per-chunk
+frame paths against the dataset ``data/`` tree (case_record) or the repo
+root (tutorial_video), and yields index item dicts ready for
 ``embed_legacy_text`` and ``append_to_index``.
 
-Design choices (per advisor + #121 spec):
+Design choices:
 
-* Text-only retrieval: the transcript is the embedding key. Frame paths
-  ride along in the payload as ``image_paths`` (plural) for the agent's
-  downstream visual reasoning -- they are NOT embedded.
-* Each chunk → one item dict → one Qdrant point. Multi-frame is captured
-  by ``image_paths`` (list), an extension of the ingest pipeline's ``image_path``
-  (singular, used for PDF table chunks).
+* The transcript / case statement is the text embedding key. Frame paths
+  ride along in the payload as ``image_paths`` and are attached to results;
+  tutorial-video frames additionally get a clip-level image vector
+  (``embed.embed_clip_frames``), case-record frames are not embedded.
+* Each chunk → one item dict → one Qdrant point. Multi-frame evidence is
+  carried by ``image_paths`` (list); ``image_path`` (singular, shared with
+  PDF table/figure chunks) holds the first frame.
 * Frame path resolution differs by source:
-    - case_record: ``frame_ids`` are integer indices; full path =
-      ``data_root/<url-parent>/<int(fid):06d>.<ext-from-url>``.
+    - case_record: ``url`` is the representative frame, relative to
+      ``data_root``; ``frame_ids`` are integer frame indices of the
+      label-run (see ``_resolve_case_image_paths``).
     - tutorial_video: ``frame_ids`` are already repo-relative paths;
       full path = ``repo_root / fid``.
 * Chunks with zero resolvable frames are dropped (no visual evidence to
   surface).
 * No dedup at the loader -- transcripts can legitimately repeat across
-  adjacent case_record chunks (the ingest pipeline disables dedup for the existing
-  ``cholect50_case_library`` source for the same reason; see
-  ``staged_pipeline.py`` ~line 1450).
+  case_record chunks (template sentences), so deduplicating by text would
+  drop distinct clips.
 """
 
 from __future__ import annotations
@@ -41,18 +44,16 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Source ids -- match the ingest pipeline's `source_id` convention (lowercase snake_case
-# with a project-prefix). These names will appear in Qdrant payloads and the
-# stage5_embeddings/<source_id>/ directory layout.
+# Source ids (lowercase snake_case). These names appear in Qdrant payloads
+# and in the stage5_embeddings/<source_id>/ directory layout.
 # ---------------------------------------------------------------------------
 CASE_RECORD_SOURCE_ID = "case_record"
 TUTORIAL_VIDEO_SOURCE_ID = "tutorial_video"
 
 
-## Interval-level case_record tasks: original task data has 2 media items
-## (start + end). The loader resolves ALL on-disk frames in [start_id, end_id]
-## and stores the full list -- subsampling happens at retrieve time
-## (qdrant_kb.retrieve takes video_frames=N).
+## Interval-level case_record tasks: the task rows carry 2 media items
+## (start + end). The loader picks 4 frames uniformly from the on-disk frames
+## in [start_id, end_id] (see ``_resolve_case_image_paths``).
 _INTERVAL_LEVEL_TASKS: frozenset[str] = frozenset(
     {
         "skill_assessment",
@@ -62,10 +63,9 @@ _INTERVAL_LEVEL_TASKS: frozenset[str] = frozenset(
     }
 )
 
-## Drop chunks whose video interval is longer than this. tutorial_video has
-## ~226 chunks (0.6%) with duration > 120s -- almost all are caption-segmentation
-## defects (transcript with 19-59 words claiming 8-39 minute coverage; see #121
-## audit). Removing them keeps the KB clean.
+## Drop tutorial chunks whose video interval is longer than this. ~0.6% of
+## tutorial_video chunks exceed 120 s; almost all are caption-segmentation
+## defects (a 19-59 word transcript claiming 8-39 minutes of video).
 _MAX_CHUNK_DURATION_S: float = 120.0
 
 
@@ -73,30 +73,27 @@ _MAX_CHUNK_DURATION_S: float = 120.0
 class LegacyChunk:
     """Normalized form of a single chunk after path resolution.
 
-    ``image_paths`` semantics depends on the (source_type, task) pair, derived
-    from a full audit of all 11 case_record datasets and the surglavi tutorial
-    source against the original chunk contract:
+    ``image_paths`` semantics depends on the (source_type, task) pair:
 
-    - **case_record + interval-level task** (assessment / cvs_assessment, 4
-      task types total): TWO paths -- (start_url, end_reconstructed). The
-      end frame's filename is reconstructed from ``url``'s template using
-      ``frame_ids[-1]``. Mirrors what the original task data provides
-      (media-per-row=2). cvs_assessment has 1 outlier with frame_ids=['0']
-      that naturally degrades to a single-path chunk.
+    - **case_record + interval-level task** (cvs_assessment and the three
+      skill_assessment variants): up to FOUR paths -- start, end and two
+      uniformly spaced frames from the on-disk frames of the assessment
+      interval. Falls back to the single ``url`` frame when the interval
+      cannot be resolved.
     - **case_record + frame-level task** (phase / tool / triplet / etc.):
       ONE path -- the ``url`` (first frame of the consecutive same-label
-      group). The chunk's ``frame_ids`` here can be 1..4409 entries, but
-      those are 1Hz indices spanning the whole same-label group, not
-      additional canonical visual evidence.
-    - **tutorial_video**: list of N paths from ``frame_ids`` (each entry
-      is itself a repo-relative jpg path; N ranges 1..2346, median 12).
+      group). The chunk's ``frame_ids`` span the whole same-label group
+      and are metadata, not additional visual evidence.
+    - **tutorial_video**: all resolvable frames from ``frame_ids`` (each
+      entry is a repo-relative jpg path); ``QdrantKnowledgeBase.retrieve``
+      subsamples them to ``video_frames`` at query time.
     """
 
     item_id: str
     source_id: str
     source_type: str  # "case_record" | "tutorial_video"
     text: str
-    image_paths: list[str]  # absolute, existence-checked (len=1 for case_record)
+    image_paths: list[str]  # absolute, existence-checked
     procedure: list[str]
     phase: list[str]
     dataset: str
@@ -175,46 +172,6 @@ def _list_frame_dir(parent: Path) -> tuple[tuple[int, str], ...]:
     return cached
 
 
-def _frame_filename_template(url_filename: str, first_frame_id: str) -> tuple[str, str, int, str] | None:
-    """Decompose a case_record URL filename into a frame-substitution template.
-
-    Strategy: locate the LAST run of digits in the filename (= the frame
-    portion + any leading video prefix that is itself digits, e.g.
-    autolaparo's ``015001.jpg`` where 015 = video, 001 = frame). Then
-    determine the frame-portion width by finding the LARGEST ``w`` such
-    that ``first_frame_id.zfill(w) == url_digits[-w:]``.
-
-    Returns ``(static_prefix, video_prefix, frame_width, static_suffix)``
-    where the path for any other frame_id ``fid`` is::
-
-        static_prefix + video_prefix + str(fid).zfill(frame_width) + static_suffix
-
-    Returns ``None`` if the URL has no digit run or first_frame_id does
-    not appear as a suffix of url_digits at any width.
-    """
-    digit_runs = list(re.finditer(r"\d+", url_filename))
-    if not digit_runs:
-        return None
-    last = digit_runs[-1]
-    static_prefix = url_filename[: last.start()]
-    static_suffix = url_filename[last.end() :]
-    url_digits = last.group()
-
-    fid_str = str(first_frame_id)
-    if not fid_str.isdigit():
-        return None
-
-    # Largest valid width: padded fid matches url_digits' suffix.
-    width: int | None = None
-    for w in range(len(fid_str), len(url_digits) + 1):
-        if fid_str.zfill(w) == url_digits[-w:]:
-            width = w
-    if width is None:
-        return None
-    video_prefix = url_digits[:-width] if width <= len(url_digits) else ""
-    return static_prefix, video_prefix, width, static_suffix
-
-
 def _uniform_pick(items: list[Any], k: int) -> list[Any]:
     """Uniformly pick at most k items, preserving original order."""
     if k <= 0 or not items:
@@ -236,7 +193,7 @@ def _resolve_case_image_paths(
 ) -> list[str]:
     """Resolve image_paths for one case_record chunk.
 
-    Per the agreed chunk design:
+    Chunk design:
       * Each chunk represents a "label-run" — consecutive frames sharing
         the same GT label. The URL points to the *representative* frame
         for that run; ``frame_ids`` documents the run's span (metadata),
@@ -293,16 +250,15 @@ def iter_case_record_chunks(
 ) -> Iterator[LegacyChunk]:
     """Yield resolved chunks from one case_record JSONL.
 
-    ``data_root`` should point at the canonical ``data/`` tree -- the
-    same root the rest of the benchmark uses for dataset frames.
+    ``data_root`` should point at the dataset ``data/`` tree -- the same
+    root the rest of SurgAgentGym uses for dataset frames.
 
-    Per the source-data contract, each row provides exactly ONE
-    representative frame URL (``url``). The emitted
-    ``LegacyChunk.image_paths`` are then resolved as follows:
+    Each row provides exactly ONE representative frame URL (``url``). The
+    emitted ``LegacyChunk.image_paths`` are resolved as follows:
 
     - frame-level tasks: a single resolved path for ``url``
-    - interval-level tasks: all on-disk frames in the inclusive
-      ``[start_id, end_id]`` span from the same parent directory
+    - interval-level tasks: up to 4 frames uniformly picked from the
+      on-disk frames in the inclusive ``[start_id, end_id]`` span
     - unresolved/missing ``url``: no paths, so the chunk is dropped
 
     The interval metadata is also retained in
@@ -313,7 +269,6 @@ def iter_case_record_chunks(
     n_kept = 0
     n_url_missing = 0
     n_empty_text = 0
-    n_outlier_duration = 0
     n_multi_frame = 0
     for row in _read_jsonl(jsonl_path):
         n_total += 1
@@ -338,8 +293,9 @@ def iter_case_record_chunks(
         if len(image_paths) >= 2:
             n_multi_frame += 1
         dataset = str(row.get("dataset") or "").strip() or "unknown"
-        # video_id from url's parent dir name (collides for autolaparo where
-        # all videos share `imgs/` -- content_hash below disambiguates)
+        # item ids use the url's parent dir name (collides for autolaparo where
+        # all videos share `imgs/` -- content_hash below disambiguates); the
+        # payload prefers the dataset's own video id when the row carries it.
         video_id = Path(url).parent.name or "novid"
         # Content hash includes task + transcript so multi-task chunks on
         # the same clip (cholect50 has tool_detection AND triplet_detection
@@ -365,17 +321,20 @@ def iter_case_record_chunks(
             end_sec=end_sec,
             quality=_safe_float(row.get("quality"), default=1.0),
             extras={
-                "video_id": video_id,
+                "video_id": str(row.get("video_id") or video_id),
                 "clip_duration_s": round(end_sec - start_sec, 3),
                 "n_source_frames": len(frame_ids),
+                "frame_ids": [str(fid) for fid in frame_ids],
+                "split": row.get("split"),
+                "labels": row.get("labels"),
             },
         )
         n_kept += 1
     logger.info(
         "case_record %s: total=%d kept=%d skip_empty=%d skip_url_missing=%d "
-        "skip_outlier_duration=%d multi_frame=%d",
+        "multi_frame=%d",
         jsonl_path.name, n_total, n_kept, n_empty_text, n_url_missing,
-        n_outlier_duration, n_multi_frame,
+        n_multi_frame,
     )
 
 
@@ -409,9 +368,8 @@ def iter_tutorial_video_chunks(
 ) -> Iterator[LegacyChunk]:
     """Yield resolved chunks from the tutorial_video JSONL (surglavi).
 
-    ``repo_root`` is the root that ``frame_ids`` are relative to -- in
-    practice the repository root, which contains
-    ``raw_data/knowledge_base/surglavi/frames/...``.
+    ``repo_root`` is the root that ``frame_ids`` are relative to, i.e. the
+    directory containing ``raw_data/knowledge_base/surglavi/frames/...``.
     """
     n_total = 0
     n_kept = 0
@@ -458,7 +416,11 @@ def iter_tutorial_video_chunks(
             start_sec=start_sec,
             end_sec=_safe_float(row.get("end_sec")),
             quality=_safe_float(row.get("quality"), default=1.0),
-            extras={"video_id": video_id, "source_url": str(row.get("url") or "")},
+            extras={
+                "video_id": video_id,
+                "source_url": str(row.get("url") or ""),
+                "frame_ids": [str(fid) for fid in row.get("frame_ids") or []],
+            },
         )
         n_kept += 1
     logger.info(
@@ -470,7 +432,7 @@ def iter_tutorial_video_chunks(
 
 
 # ---------------------------------------------------------------------------
-# Chunk → ingest-pipeline-shaped item dict
+# Chunk → index item dict
 # ---------------------------------------------------------------------------
 
 
@@ -505,7 +467,7 @@ def chunk_to_item(chunk: LegacyChunk) -> dict[str, Any]:
         "breadcrumb": breadcrumb,
         "element_type": "case" if is_case else "video_segment",
         "caption": None,
-        "image_path": chunk.image_paths[0],  # singular for ingest-pipeline parity
+        "image_path": chunk.image_paths[0],  # singular field shared with PDF chunks
         "image_paths": list(chunk.image_paths),  # plural list (new field)
         "image_embedding_ready": False,
         "table_markdown": None,
@@ -521,5 +483,8 @@ def chunk_to_item(chunk: LegacyChunk) -> dict[str, Any]:
         "dataset": chunk.dataset,
         "start_sec": chunk.start_sec,
         "end_sec": chunk.end_sec,
+        "frame_ids": list(chunk.extras.get("frame_ids") or []),
+        "split": chunk.extras.get("split"),
+        "labels": chunk.extras.get("labels"),
         "quality": chunk.quality,
     }

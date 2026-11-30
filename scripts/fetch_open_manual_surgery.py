@@ -3,10 +3,10 @@
 The upstream repository keeps the Vanderbilt Open Manual of Surgery documents
 under ``vumc_pdfs/`` and extracted text under ``pdf_texts/``.  This script
 materializes those source artifacts into the staging layout consumed by
-``scripts/parse_all_guidelines.py`` (``$SURGAGENT_SSD_DATA_ROOT``, default
-``kb_source_collection/kb_pipeline/parsed``):
+``scripts/parse_all_guidelines.py`` (under the KB source-data root, i.e.
+``surgagent/knowledge_base/data/source_data`` or ``$SURGAGENT_KB_SOURCE_DATA``):
 
-    <SURGAGENT_SSD_DATA_ROOT>/_open_manual_surgery_source/
+    <source_data_root>/_open_manual_surgery_source/
       <entry_id>/
         content.pdf
         source_text.txt
@@ -32,11 +32,13 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from surgagent.knowledge_base.ingest._paths import SSD_DATA_ROOT  # noqa: E402
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
+from surgagent.knowledge_base.ingest._paths import SOURCE_DATA_ROOT  # noqa: E402
 
-DEFAULT_OUTPUT_ROOT = SSD_DATA_ROOT / "_open_manual_surgery_source"
+DEFAULT_OUTPUT_ROOT = SOURCE_DATA_ROOT / "_open_manual_surgery_source"
 UPSTREAM_REPO = "MiningMyBusiness/surgical-information-assistant"
 UPSTREAM_REPO_URL = f"https://github.com/{UPSTREAM_REPO}"
 GITHUB_API_ROOT = f"https://api.github.com/repos/{UPSTREAM_REPO}/contents"
@@ -202,9 +204,14 @@ def fetch_open_manual(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Fetch Vanderbilt Open Manual source PDFs/texts to the SSD."
+        description="Fetch Vanderbilt Open Manual source PDFs/texts for MinerU parsing."
     )
-    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument(
+        "--output-root",
+        type=Path,
+        default=DEFAULT_OUTPUT_ROOT,
+        help="Staging directory (default: %(default)s).",
+    )
     parser.add_argument("--limit", type=int, default=None, help="Smoke-test limit.")
     parser.add_argument("--force", action="store_true", help="Re-download existing files.")
     parser.add_argument(

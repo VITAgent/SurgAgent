@@ -27,13 +27,12 @@ from bs4 import BeautifulSoup
 from surgagent.knowledge_base.ingest._paths import (
     KB_V2_ROOT,
     PROJECT_ROOT,
-    SSD_DATA_ROOT,
+    SOURCE_DATA_ROOT,
     SOURCES_ROOT,
     kb_v2_stage_dir,
 )
 from surgagent.knowledge_base.ingest.chunk import (
     DEFAULT_CHUNKING_CONFIG,
-    DEFAULT_TARGET_TOKENS,
     ChunkingConfig,
     build_items_from_parsed_elements,
 )
@@ -49,6 +48,9 @@ from surgagent.knowledge_base.ingest.parse_pdf import (
 from surgagent.knowledge_base.ingest.purge import purge_records
 
 PUBLIC_STAGE_ORDER = ("stage1", "stage2", "stage3", "stage4", "stage5", "output")
+# Text sources of SurgWiki. Case records are built separately from the
+# training splits of all benchmark datasets (build_dataset_chunks.py +
+# ingest_legacy_kb.py); the CholecT50-only case library below is opt-in.
 DEFAULT_SOURCE_SELECTION = (
     "sages_guidelines",
     "tg18_guidelines",
@@ -56,8 +58,9 @@ DEFAULT_SOURCE_SELECTION = (
     "statpearls",
     "books",
     "open_manual_surgery",
-    "cholect50_case_library",
 )
+# Only training annotations may enter the knowledge base.
+CASE_LIBRARY_SPLIT = "train"
 OPEN_MANUAL_SOURCE_ID = "open_manual_surgery"
 OPEN_MANUAL_SOURCE_FAMILY = "open_manual"
 
@@ -487,8 +490,8 @@ def _write_markdown_debug_artifacts(
     }
 
 
-def _ssd_record(entry_dir: Path, source_id: str, source_family: str) -> ClassifiedSource:
-    """Build ClassifiedSource from a MinerU-parsed directory on the SSD."""
+def _parsed_source_record(entry_dir: Path, source_id: str, source_family: str) -> ClassifiedSource:
+    """Build ClassifiedSource from a MinerU-parsed source directory."""
     record_path = entry_dir / "article_record.json"
     record = _read_json(record_path) if record_path.exists() else {}
     parsed_path = entry_dir / "parsed_elements.json"
@@ -655,8 +658,14 @@ def _open_manual_raw_record(entry_dir: Path) -> ClassifiedSource:
 
 
 def _case_library_records(cholect50_root: Path) -> list[ClassifiedSource]:
+    """Classify the CholecT50 case library, reading the training split only.
+
+    Validation and test annotations are never ingested: evaluation labels must
+    not leak into the retrieval corpus.
+    """
     records: list[ClassifiedSource] = []
-    for split_dir in sorted(d for d in cholect50_root.iterdir() if d.is_dir()):
+    split_dir = cholect50_root / CASE_LIBRARY_SPLIT
+    if split_dir.is_dir():
         jsonl_path = split_dir / "triplet_detection.jsonl"
         status = "ready" if jsonl_path.exists() else "skipped"
         skip_reason = None if jsonl_path.exists() else "missing triplet_detection.jsonl"
@@ -695,12 +704,12 @@ def classify_sources(
     *,
     selected_sources: list[str] | None = None,
     sources_root: Path = SOURCES_ROOT,
-    ssd_root: Path = SSD_DATA_ROOT,
+    source_data_root: Path = SOURCE_DATA_ROOT,
     cholect50_root: Path = PROJECT_ROOT / "data" / "cholect50",
 ) -> list[ClassifiedSource]:
     """Discover KB inputs and assign them to the public stage routes.
 
-    When the SSD is mounted and contains MinerU-parsed data, those are
+    When ``source_data_root`` contains MinerU-parsed data, those are
     preferred over the local sources (route ``mineru_parsed``).  This avoids
     re-parsing with Docling in Stage 2.
     """
@@ -710,22 +719,22 @@ def classify_sources(
     for source_id in ("sages_guidelines", "tg18_guidelines", "wses_guidelines"):
         if not _source_selected(source_id, "guideline", selected):
             continue
-        # Prefer SSD parsed data over local sources
+        # Prefer MinerU-parsed data over local sources
         # Try hybrid dir first, then plain name, then old/ subdir
-        ssd_source_dir: Path | None = None
+        parsed_source_dir: Path | None = None
         for candidate in (
-            ssd_root / f"{source_id}_hybrid",
-            ssd_root / source_id,
-            ssd_root / "old" / source_id,
+            source_data_root / f"{source_id}_hybrid",
+            source_data_root / source_id,
+            source_data_root / "old" / source_id,
         ):
             if candidate.exists():
-                ssd_source_dir = candidate
+                parsed_source_dir = candidate
                 break
-        if ssd_source_dir is not None:
-            for entry_dir in sorted(d for d in ssd_source_dir.iterdir() if d.is_dir()):
+        if parsed_source_dir is not None:
+            for entry_dir in sorted(d for d in parsed_source_dir.iterdir() if d.is_dir()):
                 if not (entry_dir / "parsed_elements.json").exists():
                     continue
-                classified.append(_ssd_record(entry_dir, source_id, "guideline"))
+                classified.append(_parsed_source_record(entry_dir, source_id, "guideline"))
             continue
         # Fallback to local sources
         root = sources_root / source_id
@@ -736,42 +745,42 @@ def classify_sources(
                 continue
             classified.append(_guideline_record(entry_dir, source_id))
 
-    # StatPearls: prefer SSD parsed data (hybrid dir first, then plain, then old/)
-    ssd_sp_root: Path | None = None
+    # StatPearls: prefer MinerU-parsed data (hybrid dir first, then plain, then old/)
+    parsed_statpearls_root: Path | None = None
     for _candidate in (
-        ssd_root / "statpearls_hybrid",
-        ssd_root / "statpearls",
-        ssd_root / "old" / "statpearls",
+        source_data_root / "statpearls_hybrid",
+        source_data_root / "statpearls",
+        source_data_root / "old" / "statpearls",
     ):
         if _candidate.exists():
-            ssd_sp_root = _candidate
+            parsed_statpearls_root = _candidate
             break
-    if _source_selected("statpearls", "statpearls", selected) and ssd_sp_root is not None:
-        for entry_dir in sorted(d for d in ssd_sp_root.iterdir() if d.is_dir()):
+    if _source_selected("statpearls", "statpearls", selected) and parsed_statpearls_root is not None:
+        for entry_dir in sorted(d for d in parsed_statpearls_root.iterdir() if d.is_dir()):
             if not (entry_dir / "parsed_elements.json").exists():
                 continue
-            classified.append(_ssd_record(entry_dir, "statpearls", "statpearls"))
+            classified.append(_parsed_source_record(entry_dir, "statpearls", "statpearls"))
     elif _source_selected("statpearls", "statpearls", selected):
         statpearls_root = sources_root / "statpearls"
         if statpearls_root.exists():
             for entry_dir in sorted(d for d in statpearls_root.iterdir() if d.is_dir()):
                 classified.append(_statpearls_record(entry_dir))
 
-    # Books / textbooks: prefer SSD MinerU-parsed output (hybrid dir first, then plain)
+    # Books / textbooks: prefer MinerU-parsed output (hybrid dir first, then plain)
     if _source_selected("books", "textbook", selected):
-        ssd_books_root: Path | None = None
+        parsed_books_root: Path | None = None
         for _candidate in (
-            ssd_root / "books_hybrid",
-            ssd_root / "books",
+            source_data_root / "books_hybrid",
+            source_data_root / "books",
         ):
             if _candidate.exists():
-                ssd_books_root = _candidate
+                parsed_books_root = _candidate
                 break
-        if ssd_books_root is not None:
-            for entry_dir in sorted(d for d in ssd_books_root.iterdir() if d.is_dir()):
+        if parsed_books_root is not None:
+            for entry_dir in sorted(d for d in parsed_books_root.iterdir() if d.is_dir()):
                 if not (entry_dir / "parsed_elements.json").exists():
                     continue
-                classified.append(_ssd_record(entry_dir, "books", "textbook"))
+                classified.append(_parsed_source_record(entry_dir, "books", "textbook"))
         else:
             books_root = sources_root / "books"
             if books_root.exists():
@@ -783,8 +792,8 @@ def classify_sources(
     if _source_selected(OPEN_MANUAL_SOURCE_ID, OPEN_MANUAL_SOURCE_FAMILY, selected):
         open_manual_root: Path | None = None
         for _candidate in (
-            ssd_root / f"{OPEN_MANUAL_SOURCE_ID}_hybrid",
-            ssd_root / OPEN_MANUAL_SOURCE_ID,
+            source_data_root / f"{OPEN_MANUAL_SOURCE_ID}_hybrid",
+            source_data_root / OPEN_MANUAL_SOURCE_ID,
         ):
             if _candidate.exists():
                 open_manual_root = _candidate
@@ -794,10 +803,10 @@ def classify_sources(
                 if not (entry_dir / "parsed_elements.json").exists():
                     continue
                 classified.append(
-                    _ssd_record(entry_dir, OPEN_MANUAL_SOURCE_ID, OPEN_MANUAL_SOURCE_FAMILY)
+                    _parsed_source_record(entry_dir, OPEN_MANUAL_SOURCE_ID, OPEN_MANUAL_SOURCE_FAMILY)
                 )
         else:
-            raw_root = ssd_root / f"_{OPEN_MANUAL_SOURCE_ID}_source"
+            raw_root = source_data_root / f"_{OPEN_MANUAL_SOURCE_ID}_source"
             if raw_root.exists():
                 for entry_dir in sorted(d for d in raw_root.iterdir() if d.is_dir()):
                     if not (entry_dir / "article_record.json").exists():
@@ -814,7 +823,7 @@ def run_stage1_classification(
     *,
     selected_sources: list[str] | None = None,
     sources_root: Path = SOURCES_ROOT,
-    ssd_root: Path = SSD_DATA_ROOT,
+    source_data_root: Path = SOURCE_DATA_ROOT,
     cholect50_root: Path = PROJECT_ROOT / "data" / "cholect50",
     resume: bool = False,
 ) -> tuple[Path, Path]:
@@ -837,7 +846,7 @@ def run_stage1_classification(
     classified = classify_sources(
         selected_sources=selected_sources,
         sources_root=sources_root,
-        ssd_root=ssd_root,
+        source_data_root=source_data_root,
         cholect50_root=cholect50_root,
     )
     rows = [item.to_record() for item in classified]
@@ -1052,6 +1061,7 @@ def _case_record_text(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "surgery_type": surgery_type,
         "media": row.get("media") or [],
         "split": metadata.get("split"),
+        "labels": answer,
     }
 
 
@@ -1817,7 +1827,9 @@ def _case_elements_to_chunk_items(
                 "text": element.text,
                 "video_id": metadata.get("video_id"),
                 "frame_id": metadata.get("frame_id"),
+                "frame_ids": [str(metadata["frame_id"])] if metadata.get("frame_id") not in (None, "") else [],
                 "split": metadata.get("split"),
+                "labels": metadata.get("labels"),
             }
         )
     return items
@@ -2012,8 +2024,7 @@ def run_stage5_metadata_embedding(
             continue
 
         rows = _read_jsonl(chunks_path)
-        deduplicate = source_dir.name != "cholect50_case_library"
-        purged = purge_records(rows, deduplicate=deduplicate)
+        purged = purge_records(rows)  # clip sources are never deduplicated
         _write_jsonl(items_path, purged)
         embeddings, item_ids = run_embedding(
             input_path=str(items_path),

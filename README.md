@@ -323,8 +323,8 @@ SurgAgent/
 ├── benchmarks/           # SurgKnowBench loading, evaluator, metrics
 ├── configs/
 │   ├── agents/           # the 17 evaluated models
-│   ├── conditions/       # C0 / C1 / C2 / C2R tool conditions
-│   ├── kb/               # SurgWiki embedding, reranker and query settings
+│   ├── conditions/       # C0 / C1 / C2 / C2R tool conditions, C2-* retrieval ablations
+│   ├── kb/               # SurgWiki embedding and reranker settings
 │   └── visual/           # perception backend (SAM 2)
 ├── data/                 # task templates, label spaces, hard-set ids, checksums
 ├── docs/                 # reproduction guide, known issues, design notes

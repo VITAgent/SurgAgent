@@ -56,7 +56,14 @@ from envs.surgagentgym.tools.perceive import (
     filter_proposals,
     mean_proposal_score,
 )
-from envs.surgagentgym.tools.retrieve import KNOWLEDGE_TYPES, RetrieveTool
+from configs import CONDITIONS
+from envs.surgagentgym.tools.retrieve import (
+    DEFAULT_MAX_CALLS_PER_SOURCE,
+    KNOWLEDGE_TYPES,
+    SOURCE_TYPES,
+    RetrieveTool,
+    normalize_source_types,
+)
 
 # Multimodal observation fields added on top of the base schema
 _MULTIMODAL_OBS_FIELDS = [
@@ -107,7 +114,7 @@ _MULTIMODAL_OBS_FIELDS = [
 ]
 
 
-_VALID_CONDITIONS = {"C0", "C1", "C2", "C2R"}
+_VALID_CONDITIONS = set(CONDITIONS)
 _VALID_VISUAL_CONFIGS = {"V0", "V1"}
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONDITION_CONFIG_DIR = _PROJECT_ROOT / "configs" / "conditions"
@@ -130,10 +137,12 @@ MAX_PERCEIVE_CALLS_MULTI_FRAME: int = 3
 
 # Per-episode budgets for retrieve(). With 4 source_types × 2 calls each we
 # cap the natural total at 8; the agent is expected to use multiple sources
-# rather than hammer one. The semantic-dedup threshold blocks near-paraphrase
+# rather than hammer one. Conditions can override the per-source budget and
+# the enabled sources in their ``retrieval:`` block (``max_calls_per_source``,
+# ``source_types``). The semantic-dedup threshold blocks near-paraphrase
 # repeat queries within the same source (cosine similarity over the KB's
 # dense encoder), which would otherwise return the same chunk twice.
-MAX_RETRIEVE_CALLS_PER_SOURCE: int = 2
+MAX_RETRIEVE_CALLS_PER_SOURCE: int = DEFAULT_MAX_CALLS_PER_SOURCE
 RETRIEVE_QUERY_SIM_THRESHOLD: float = 0.95
 
 # Termination task codes written into ``info["termination_task"]`` by
@@ -144,6 +153,18 @@ RETRIEVE_QUERY_SIM_THRESHOLD: float = 0.95
 TERMINATION_SUCCESS: str = "success"
 TERMINATION_FORCED_SUBMIT: str = "forced_submit"
 TERMINATION_MAX_STEPS_EXCEEDED: str = "max_steps_exceeded"
+
+
+def _retrieve_tool_settings(retrieval_block: Any) -> dict[str, Any]:
+    """Enabled sources and per-source budget from a condition's ``retrieval:`` block."""
+    block = retrieval_block if isinstance(retrieval_block, dict) else {}
+    max_calls = int(block.get("max_calls_per_source", MAX_RETRIEVE_CALLS_PER_SOURCE))
+    if max_calls < 1:
+        raise ValueError("retrieval.max_calls_per_source must be at least 1")
+    return {
+        "source_types": normalize_source_types(block.get("source_types", SOURCE_TYPES)),
+        "max_calls_per_source": max_calls,
+    }
 
 
 def _validate_condition(condition: str) -> str:
@@ -245,11 +266,14 @@ class KBConfig:
     index_path: str | None = None
     qdrant_url: str | None = None
     collection_name: str | None = None
-    # Retrieval pipeline overrides (RRF + jina rerank + diversify). Read
+    # Retrieval pipeline overrides (RRF + jina rerank). Read
     # from the condition YAML's ``retrieval:`` block; ``None`` falls back
     # to the defaults baked into ``QdrantKnowledgeBase`` (see
     # ``DEFAULT_RETRIEVAL`` in ``surgagent/knowledge_base/qdrant_kb.py``).
     retrieval: dict | None = None
+    # Tool-side retrieve() settings from the same block.
+    source_types: tuple[str, ...] = SOURCE_TYPES
+    max_calls_per_source: int = MAX_RETRIEVE_CALLS_PER_SOURCE
 
 
 @dataclass
@@ -586,6 +610,7 @@ class SurgAgentGymEnv(SurgEnv):
             kb=KBConfig(
                 enabled=kb_enabled,
                 retrieval=dict(retrieval_block) if isinstance(retrieval_block, dict) else None,
+                **_retrieve_tool_settings(retrieval_block),
             ),
             reward=RewardConfig(type=self.reward_spec.type),
         )
@@ -660,6 +685,8 @@ class SurgAgentGymEnv(SurgEnv):
                     knowledge_base=kb,
                     allowed_knowledge_types=self._resolved_allowed_knowledge_types(),
                     env=self,
+                    source_types=self.env_config.kb.source_types,
+                    max_calls_per_source=self.env_config.kb.max_calls_per_source,
                 )
             )
         toolbox.register(SubmitTool(env=self))
@@ -931,17 +958,20 @@ class SurgAgentGymEnv(SurgEnv):
         return len(self._perceive_call_history) >= self._perceive_budget()
 
     def _retrieve_budget_exhausted(self) -> bool:
-        """True iff every source_type has hit its per-source cap.
+        """True iff every enabled source_type has hit its per-source cap.
 
-        Per-source cap is :data:`MAX_RETRIEVE_CALLS_PER_SOURCE`. Total budget
-        is the implicit 4 × cap. Used by ``_augment_obs`` to remove retrieve
+        The cap is the condition's ``max_calls_per_source`` (default
+        :data:`MAX_RETRIEVE_CALLS_PER_SOURCE`); the total budget is the
+        implicit sources × cap. Used by ``_augment_obs`` to remove retrieve
         from ``available_tools`` once no further call could possibly succeed.
         """
         if self._current_task is None:
             return False
-        from envs.surgagentgym.tools.retrieve import SOURCE_TYPES
+        kb_cfg = self.env_config.kb
         per_src = self._retrieve_calls_per_source()
-        return all(per_src.get(s, 0) >= MAX_RETRIEVE_CALLS_PER_SOURCE for s in SOURCE_TYPES)
+        return all(
+            per_src.get(s, 0) >= kb_cfg.max_calls_per_source for s in kb_cfg.source_types
+        )
 
     def _retrieve_calls_per_source(self) -> dict[str, int]:
         """Count retrieve calls grouped by source_type."""
@@ -963,30 +993,31 @@ class SurgAgentGymEnv(SurgEnv):
 
         Two layers (mirroring :meth:`_perceive_guard_error`):
 
-          1. **Per-source cap** (``MAX_RETRIEVE_CALLS_PER_SOURCE``):
-             reject if this source_type has already hit its cap.
-          2. **Semantic dedup**: if there is exactly one prior call to the
-             same source_type and ``encode_fn`` is provided, embed both
-             queries and reject when cosine similarity ≥
-             ``RETRIEVE_QUERY_SIM_THRESHOLD``. Falls back to lower-cased
-             string equality when ``encode_fn`` is absent.
+          1. **Per-source cap** (the condition's ``max_calls_per_source``,
+             default ``MAX_RETRIEVE_CALLS_PER_SOURCE``): reject if this
+             source_type has already hit its cap.
+          2. **Semantic dedup**: reject a query that repeats an earlier query
+             on the same source_type -- identical text, or (when
+             ``encode_fn`` is provided) cosine similarity ≥
+             ``RETRIEVE_QUERY_SIM_THRESHOLD``.
 
         ``encode_fn`` should be a ``Callable[[str], np.ndarray]`` (typically
         ``kb._encoder.encode_one``). Called by :class:`RetrieveTool` before
         delegating to the KB.
         """
         st = (source_type or "").strip().lower()
+        kb_cfg = self.env_config.kb
+        max_calls = kb_cfg.max_calls_per_source
         same_source = [
             c for c in self._retrieve_call_history
             if c.get("source_type") == st
         ]
         # Layer 1: per-source cap
-        if len(same_source) >= MAX_RETRIEVE_CALLS_PER_SOURCE:
-            from envs.surgagentgym.tools.retrieve import SOURCE_TYPES
+        if len(same_source) >= max_calls:
             per_src = self._retrieve_calls_per_source()
             remaining = [
-                s for s in SOURCE_TYPES
-                if per_src.get(s, 0) < MAX_RETRIEVE_CALLS_PER_SOURCE
+                s for s in kb_cfg.source_types
+                if per_src.get(s, 0) < max_calls
             ]
             if remaining:
                 hint = (
@@ -999,38 +1030,36 @@ class SurgAgentGymEnv(SurgEnv):
                 )
             return (
                 f"retrieve budget exhausted for source_type={st!r}: already "
-                f"called {len(same_source)}/{MAX_RETRIEVE_CALLS_PER_SOURCE} "
+                f"called {len(same_source)}/{max_calls} "
                 f"time(s) on this source. " + hint
             )
-        # Layer 2: dedup against the single prior call (if any)
-        if same_source:
-            prior = same_source[-1]
-            prior_q = (prior.get("query") or "").strip().lower()
-            cur_q = (query or "").strip().lower()
-            if not cur_q:
-                return None
-            if cur_q == prior_q:
-                return (
-                    f"Repeated retrieve call rejected: query is identical "
-                    f"to the prior call on source_type={st!r}. Use a "
-                    "materially different query (different sub-question or "
-                    "complementary concept), or switch source_type."
-                )
-            if encode_fn is not None:
-                try:
-                    import numpy as np
-                    v_new = np.asarray(encode_fn(query), dtype=np.float32).ravel()
+        # Layer 2: dedup against every earlier call on this source
+        cur_q = (query or "").strip().lower()
+        if not same_source or not cur_q:
+            return None
+        if any(cur_q == (prior.get("query") or "").strip().lower() for prior in same_source):
+            return (
+                f"Repeated retrieve call rejected: query is identical "
+                f"to the prior call on source_type={st!r}. Use a "
+                "materially different query (different sub-question or "
+                "complementary concept), or switch source_type."
+            )
+        if encode_fn is not None:
+            try:
+                import numpy as np
+                v_new = np.asarray(encode_fn(query), dtype=np.float32).ravel()
+                n_new = float(np.linalg.norm(v_new))
+                for prior in same_source:
                     v_old = prior.get("query_embedding")
                     if v_old is None:
                         v_old = np.asarray(
                             encode_fn(prior.get("query") or ""), dtype=np.float32
                         ).ravel()
+                        # Cache for future checks (cheap, ~8 KB / call)
+                        prior["query_embedding"] = v_old
                     else:
                         v_old = np.asarray(v_old, dtype=np.float32).ravel()
-                    n_new, n_old = (
-                        float(np.linalg.norm(v_new)),
-                        float(np.linalg.norm(v_old)),
-                    )
+                    n_old = float(np.linalg.norm(v_old))
                     if n_new > 0 and n_old > 0:
                         sim = float(np.dot(v_new, v_old) / (n_new * n_old))
                         if sim >= RETRIEVE_QUERY_SIM_THRESHOLD:
@@ -1042,10 +1071,8 @@ class SurgAgentGymEnv(SurgEnv):
                                 "materially different question or pick "
                                 "another source_type."
                             )
-                        # Cache for future checks (cheap, ~8 KB / call)
-                        prior["query_embedding"] = v_old
-                except Exception:  # noqa: BLE001 — fall back to allow on encode failure
-                    pass
+            except Exception:  # noqa: BLE001 — fall back to allow on encode failure
+                pass
         return None
 
     def record_retrieve_call(
@@ -1188,7 +1215,7 @@ class SurgAgentGymEnv(SurgEnv):
         """Build a next-action hint after a rejected perceive call.
 
         The hint is based on the currently registered toolbox, so C1/C0 never
-        mention retrieve while C2/C3/C4 can.
+        mention retrieve while C2/C2R can.
         """
         blocked = self._format_perceive_choice(
             frame=frame, granularity=granularity

@@ -38,7 +38,7 @@ _SKIP = {
     "tests/test_perceive_artifact.py::test_batch_runner_snapshots_artifact_registry": _STALE,
     "tests/test_perceive_artifact.py::test_batch_runner_scopes_artifact_dir_by_timestamp": _STALE,
 }
-_STALE_MODULES = {"tests/test_gensurgery_asr.py"}
+_STALE_MODULES: set[str] = set()
 # Tests that need an optional extra; skipped when it is not installed so the
 # suite runs on the minimal install (`pip install -e '.[openai,toolbox]'`).
 _NEEDS_MODULE = {

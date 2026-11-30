@@ -16,7 +16,7 @@ Optional visual-image model:
     colpali             Legacy ColPali sidecar, pooled to one vector per image
 
 Usage:
-    # Default: MedCPT (local, no API key needed)
+    # Default: jina-embeddings-v4 (2048-d)
     python -m surgagent.knowledge_base.ingest.embed
 
     # Any key from configs/kb/embedding_models.yaml
@@ -157,9 +157,9 @@ def _build_caption_first_table_text(item: dict) -> str:
     if headers:
         parts.append(f"Columns: {', '.join(headers[:12])}")
 
-    # Mentions from surrounding prose (#81): verbatim sentences that cite this
-    # table by label.  Populated by ingest.table_mentions; absent for tables
-    # with no narrative reference.
+    # Mentions from surrounding prose: verbatim sentences that cite this
+    # table by label.  Populated in stage 3 of ``staged_pipeline``; absent
+    # for tables with no narrative reference.
     mentions = item.get("mentions")
     if isinstance(mentions, list) and mentions:
         joined = " ".join(str(m).strip() for m in mentions if str(m).strip())
@@ -235,172 +235,6 @@ def _build_embedding_text(item: dict, table_text_mode: str) -> str:
 
     table_text = _build_caption_first_table_text(item)
     return table_text if table_text.strip() else "(table)"
-
-
-# ---------------------------------------------------------------------------
-# MedCPT (domain-adapted biomedical embeddings)
-# ---------------------------------------------------------------------------
-
-
-class MedCPTEmbedder:
-    """Domain-adapted biomedical embedder using ncbi/MedCPT-Article-Encoder.
-
-    768-dim, local, no API key needed. Requires ``transformers`` and ``torch``.
-    """
-
-    MODEL_NAME = "ncbi/MedCPT-Article-Encoder"
-
-    def __init__(self, device: str | None = None):
-        import torch
-        from transformers import AutoModel, AutoTokenizer
-
-        if device is None:
-            if torch.cuda.is_available():
-                device = "cuda"
-            elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-                device = "mps"
-            else:
-                device = "cpu"
-
-        self.device = device
-        self.dim = 768
-
-        print(f"Loading {self.MODEL_NAME} on {device} ...")
-        self.tokenizer = AutoTokenizer.from_pretrained(self.MODEL_NAME)
-        self.model = AutoModel.from_pretrained(self.MODEL_NAME)
-        self.model.to(device)
-        self.model.eval()
-        print("Model loaded.")
-
-    def encode_batch(self, texts: list[str]) -> np.ndarray:
-        """Encode texts via [CLS] token pooling. Returns (N, 768) float32."""
-        import torch
-
-        encoded = self.tokenizer(
-            texts,
-            padding=True,
-            truncation=True,
-            max_length=512,
-            return_tensors="pt",
-        )
-        encoded = {k: v.to(self.device) for k, v in encoded.items()}
-
-        with torch.no_grad():
-            outputs = self.model(**encoded)
-
-        # CLS token embedding
-        emb = outputs.last_hidden_state[:, 0, :].cpu().numpy().astype(np.float32)
-        return _l2_normalize(emb)
-
-
-# ---------------------------------------------------------------------------
-# OpenAI text-embedding-3-small
-# ---------------------------------------------------------------------------
-
-
-class OpenAIEmbedder:
-    """OpenAI text-embedding-3-small (1536-dim, API-based).
-
-    Requires ``openai`` package and ``OPENAI_API_KEY`` environment variable.
-    """
-
-    MODEL_NAME = "text-embedding-3-small"
-
-    def __init__(self, dim: int = 1536):
-        from openai import OpenAI
-
-        self.client = OpenAI()
-        self.dim = dim
-        print(f"Using OpenAI {self.MODEL_NAME} (dim={dim})")
-
-    def encode_batch(self, texts: list[str]) -> np.ndarray:
-        """Encode texts via OpenAI API. Returns (N, dim) float32."""
-        response = self.client.embeddings.create(
-            model=self.MODEL_NAME,
-            input=texts,
-            dimensions=self.dim,
-        )
-        emb = np.array(
-            [item.embedding for item in response.data],
-            dtype=np.float32,
-        )
-        return _l2_normalize(emb)
-
-
-# ---------------------------------------------------------------------------
-# Jina Embeddings v4
-# ---------------------------------------------------------------------------
-
-
-class JinaV4Embedder:
-    """Wrapper for jinaai/jina-embeddings-v4 via transformers.
-
-    4B params, requires GPU with >= 12GB VRAM. Supports Matryoshka dimensions.
-    """
-
-    def __init__(self, dim: int = 2048, device: str | None = None):
-        import torch
-        from transformers import AutoModel
-
-        if device is None:
-            if torch.cuda.is_available():
-                device = "cuda"
-            elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-                device = "mps"
-            else:
-                device = "cpu"
-
-        self.device = device
-        self.dim = dim
-
-        print(f"Loading jina-embeddings-v4 on {device} ...")
-        self.model = AutoModel.from_pretrained(
-            "jinaai/jina-embeddings-v4",
-            trust_remote_code=True,
-            torch_dtype=torch.float16 if device != "cpu" else torch.float32,
-        )
-        self.model.to(device)
-        self.model.eval()
-        print("Model loaded.")
-
-    def encode_batch(self, texts: list[str]) -> np.ndarray:
-        """Encode a batch of texts as retrieval passages. Returns (N, dim) float32."""
-        embeddings = self.model.encode_text(
-            texts=texts,
-            task="retrieval",
-            prompt_name="passage",
-        )
-        if hasattr(embeddings, "numpy"):
-            emb = embeddings.cpu().numpy()
-        else:
-            emb = np.array(embeddings)
-        emb = emb[:, :self.dim].astype(np.float32)
-        return _l2_normalize(emb)
-
-
-# ---------------------------------------------------------------------------
-# Sentence-Transformers fallback
-# ---------------------------------------------------------------------------
-
-
-class SentenceTransformerEmbedder:
-    """Fallback embedder using sentence-transformers (small, local, CPU-friendly)."""
-
-    def __init__(self, model_name: str = "all-mpnet-base-v2", device: str | None = None):
-        from surgagent.knowledge_base.surgknow import _DenseEncoder
-
-        self.dim = 768
-        model_ref = model_name if "/" in model_name else f"sentence-transformers/{model_name}"
-        print(f"Loading {model_ref} ...")
-        self._encoder = _DenseEncoder(model_ref)
-        if self._encoder._ensure_model():
-            print("Model loaded.")
-        else:
-            print("Falling back to heuristic dense vectors for offline embedding.")
-
-    def encode_batch(self, texts: list[str]) -> np.ndarray:
-        """Encode a batch of texts. Returns (N, 768) float32."""
-        return self._encoder.encode_texts(texts).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -1131,16 +965,16 @@ def run_embedding(
 
 
 # ---------------------------------------------------------------------------
-# Legacy (case-record / tutorial-video) chunk text-embedding driver (issue #121)
+# Embedding drivers for case_record + tutorial_video chunks
 #
-# Pure text embedding for case_record + tutorial_video chunks loaded by
-# ``surgagent.knowledge_base.ingest.legacy_chunks``. Per the advisor, image
-# frames ride along in payload (``image_paths``), they are NOT embedded --
-# transcript is the sole retrieval key.
+# Chunks loaded by ``surgagent.knowledge_base.ingest.legacy_chunks`` are
+# retrieved over their text (transcript / case statement). Tutorial-video
+# frames additionally get an image vector in the same jina-v4 space
+# (``embed_clip_frames``), which retrieval fuses as an extra dense signal;
+# case-record frames are only attached to results.
 #
-# Output layout matches the ingest pipeline's per-source stage5 convention so future
-# rebuilds via ``staged_pipeline.build_stage_output_index`` pick this up
-# automatically:
+# Output layout matches the per-source stage-5 convention so rebuilds via
+# ``staged_pipeline.build_stage_output_index`` pick this up automatically:
 #     <output_dir>/items.jsonl
 #     <output_dir>/embeddings.npy
 #     <output_dir>/item_ids.json
@@ -1155,7 +989,7 @@ def embed_legacy_text(
     batch_size: int = 64,
     checkpoint_every: int = 5000,
 ) -> dict[str, Any]:
-    """Embed transcript text from a list of legacy items and write ingest-pipeline-shaped sidecars.
+    """Embed transcript text from a list of chunk items and write stage-5 sidecars.
 
     ``items`` are dicts produced by ``legacy_chunks.chunk_to_item``.
     ``embedder`` is any object with ``encode_batch(texts) -> np.ndarray``
@@ -1240,6 +1074,107 @@ def embed_legacy_text(
         "embeddings_path": str(emb_path),
         "item_ids_path": str(ids_path),
         "elapsed_seconds": elapsed,
+    }
+
+
+
+def embed_clip_frames(
+    items: list[dict],
+    output_dir: Path,
+    embedder: Any,
+    *,
+    frames_per_clip: int = 4,
+    batch_size: int = 8,
+) -> dict[str, Any]:
+    """Embed each clip's frames into one image vector and write the sidecars.
+
+    For every item with ``image_paths`` the frames are subsampled to
+    ``frames_per_clip`` exactly as ``QdrantKnowledgeBase.retrieve`` picks the
+    frames it shows the agent, encoded with ``embedder.encode_image_batch``
+    (jina-embeddings-v4 image side, same space as the text vectors), and
+    mean-pooled into one L2-normalised vector per clip. Items without frames
+    get no image vector.
+
+    Writes ``image_embeddings.npy`` + ``image_item_ids.json`` to
+    ``output_dir``; ``build_index`` and ``append_to_index`` read them as the
+    ``image`` named vector.
+    """
+    from surgagent.knowledge_base.qdrant_kb import _uniform_subsample  # noqa: PLC0415
+
+    if frames_per_clip <= 0:
+        raise ValueError("frames_per_clip must be positive")
+    encode_image_batch = getattr(embedder, "encode_image_batch", None)
+    if encode_image_batch is None:
+        raise RuntimeError(
+            "The embedder has no image side (encode_image_batch); frame "
+            "embeddings need jina-embeddings-v4."
+        )
+
+    clips: list[tuple[str, list[str]]] = []
+    for item in items:
+        frames = _uniform_subsample(list(item.get("image_paths") or []), frames_per_clip)
+        if frames:
+            clips.append((str(item["item_id"]), frames))
+
+    start = time.time()
+    clip_vectors: list[np.ndarray] = []
+    sums: dict[int, np.ndarray] = {}
+    batch_paths: list[str] = []
+    batch_owner: list[int] = []
+
+    def _flush() -> None:
+        if not batch_paths:
+            return
+        emb = np.asarray(encode_image_batch(list(batch_paths)), dtype=np.float32)
+        if emb.shape[0] != len(batch_paths):
+            raise ValueError(
+                f"Image encoder returned {emb.shape[0]} rows for {len(batch_paths)} frames"
+            )
+        for row, owner in zip(emb, batch_owner, strict=True):
+            sums[owner] = sums[owner] + row if owner in sums else row.copy()
+        batch_paths.clear()
+        batch_owner.clear()
+
+    for clip_idx, (_, frames) in enumerate(clips):
+        for frame in frames:
+            batch_paths.append(frame)
+            batch_owner.append(clip_idx)
+            if len(batch_paths) >= batch_size:
+                _flush()
+        if (clip_idx + 1) % 1000 == 0:
+            print(f"  [embed_clip_frames] {clip_idx + 1}/{len(clips)} clips", flush=True)
+    _flush()
+
+    for clip_idx, (_, frames) in enumerate(clips):
+        mean = sums[clip_idx] / float(len(frames))
+        clip_vectors.append(mean)
+
+    clip_ids = [clip_id for clip_id, _ in clips]
+    matrix = (
+        _l2_normalize(np.vstack(clip_vectors))
+        if clip_vectors
+        else np.zeros((0, int(getattr(embedder, "dim", 0))), dtype=np.float32)
+    )
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    emb_path = out_dir / "image_embeddings.npy"
+    ids_path = out_dir / "image_item_ids.json"
+    np.save(str(emb_path), matrix.astype(np.float32))
+    ids_path.write_text(json.dumps(clip_ids), encoding="utf-8")
+    meta = {
+        "num_items": len(clip_ids),
+        "frames_per_clip": frames_per_clip,
+        "pooling": "mean of L2-normalised frame embeddings, re-normalised",
+        "embedding_shape": list(matrix.shape),
+        "elapsed_seconds": round(time.time() - start, 1),
+    }
+    (out_dir / "image_embedding_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"[embed_clip_frames] done: {len(clip_ids)} clips -> {out_dir}")
+    return {
+        "num_items": len(clip_ids),
+        "embedding_dim": int(matrix.shape[1]) if matrix.ndim == 2 else 0,
+        "embeddings_path": str(emb_path),
+        "item_ids_path": str(ids_path),
     }
 
 

@@ -520,9 +520,8 @@ class TestQdrantDensePool:
     def test_queries_text_and_image_vectors_when_available(self):
         kb = self._kb_shell(has_image_vector=True)
 
-        ids, payloads, dense_scores = kb._dense_multi_query_pool(
-            text_queries=["cvs diagram"],
-            hyde_text="",
+        ids, payloads, dense_scores = kb._dense_pool(
+            "cvs diagram",
             qdrant_filter=None,
             prefetch_depth=10,
         )
@@ -535,9 +534,8 @@ class TestQdrantDensePool:
     def test_skips_image_vector_when_collection_has_none(self):
         kb = self._kb_shell(has_image_vector=False)
 
-        kb._dense_multi_query_pool(
-            text_queries=["cvs"],
-            hyde_text="",
+        kb._dense_pool(
+            "cvs",
             qdrant_filter=None,
             prefetch_depth=10,
         )
@@ -602,7 +600,9 @@ class TestQdrantRetrieveRankFusion:
     def test_source_filtered_retrieve_uses_image_ranking_when_text_misses(self):
         kb = self._kb_shell()
 
-        def _empty_bm25(query: str, n: int) -> tuple[list[str], np.ndarray]:
+        def _empty_bm25(
+            query: str, n: int, *, source_type: str
+        ) -> tuple[list[str], np.ndarray]:
             return [], np.zeros(0, dtype=np.float32)
 
         kb._bm25_topn = _empty_bm25  # type: ignore[method-assign]

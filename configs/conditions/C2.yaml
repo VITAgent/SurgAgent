@@ -1,11 +1,10 @@
 name: C2
-description: Pilot knowledge condition. Perceive + retrieve tools with pilot KB.
+description: Knowledge condition. Perceive + retrieve tools over the SurgWiki KB.
 tools:
   - perceive
 enable_retrieve: true
-kb_variant: pilot
 
-# Retrieval pipeline (RRF + jina rerank + diversify).
+# Retrieval pipeline (source-filtered RRF + jina rerank, top-1).
 # Values mirror DEFAULT_RETRIEVAL in surgagent/knowledge_base/qdrant_kb.py;
 # listed here explicitly so each condition's retrieval setup is visible at
 # a glance. See docs/retrieve_pipeline.md for what each knob does.
@@ -16,7 +15,6 @@ retrieval:
   prefetch_bm25:     100
   rrf_k:             60
   rerank_top_n:      30
-  rerank_floor:      0.3
 
 # Optional per-condition whitelist for retrieve(knowledge_type=...). Unset
 # (the default) means all four knowledge types are accepted. Narrowing per
